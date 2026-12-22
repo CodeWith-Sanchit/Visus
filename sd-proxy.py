@@ -1,0 +1,1008 @@
+#!/usr/bin/env python3
+"""On-demand sd-server proxy for the Mac mini.
+
+Listens on 0.0.0.0:3921 (what Bifrost calls). Spawns the real sd-server
+on 127.0.0.1:3922 only while requests are flowing, and stops it after
+SD_IDLE_TIMEOUT seconds without a request. Idle footprint is this
+process alone (~15 MB) instead of sd-server's ~4.4 GB of resident weights.
+
+Lives in a standalone folder alongside bin/, models/ and logs/
+(all resolved relative to this file, so the folder can be moved
+freely). Started manually with start.sh - deliberately no
+autostart/launchd.
+"""
+import base64
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import zipfile
+from email.parser import BytesParser
+from email.policy import default as email_default
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SD_BIN = os.path.join(BASE_DIR, "bin", "sd-server")
+BG_REMOVE_BIN = os.path.join(BASE_DIR, "bin", "visus-bg-remove")
+FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+SIPS_BIN = shutil.which("sips") or "/usr/bin/sips"
+HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "generated")
+HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
+HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
+CHILD_PORT = 3922
+IDLE_TIMEOUT = int(os.environ.get("SD_IDLE_TIMEOUT", "60"))
+def _model_path(*parts):
+    return os.path.join(BASE_DIR, "models", *parts)
+
+
+def _cmd(diffusion, llm, vae, steps, extra=()):
+    return [
+        SD_BIN,
+        "--listen-ip", "127.0.0.1",
+        "--listen-port", str(CHILD_PORT),
+        "--steps", str(steps),
+        "--cfg-scale", "1.0",
+        *extra,
+        "--diffusion-model", diffusion,
+        "--llm", llm,
+        "--vae", vae,
+    ]
+
+
+# Bifrost-facing model name -> sd-server profile. Only one profile is
+# loaded at a time; a request naming another stops the child and
+# respawns it with that profile. Unknown/missing names use the default.
+PROFILES = {
+    "sd-cpp-local": _cmd(
+        _model_path("diffusion_models", "flux-2-klein-4b-Q8_0.gguf"),
+        _model_path("text_encoders", "Qwen3-4B-Q4_K_M.gguf"),
+        _model_path("vae", "ae.safetensors"),
+        steps=4,
+    ),
+    "sd-zimage": _cmd(
+        _model_path("diffusion_models", "z_image_turbo-Q8_0.gguf"),
+        _model_path("text_encoders", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"),
+        _model_path("vae", "ae_flux.safetensors"),
+        steps=8,
+    ),
+    "sd-flux3": _cmd(
+        _model_path("diffusion_models", "flux3-image-klein-Q8_0.gguf"),
+        _model_path("text_encoders", "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+        _model_path("vae", "ae.safetensors"),
+        steps=16,
+        extra=("--sampling-method", "euler"),
+    ),
+}
+DEFAULT_PROFILE = "sd-cpp-local"
+PROFILE_LABELS = {
+    "sd-cpp-local": "FLUX.2 Klein 4B",
+    "sd-zimage": "Z-Image Turbo",
+    "sd-flux3": "FLUX.3 Image Klein",
+}
+ALIASES = {
+    "z-image-turbo": "sd-zimage",
+    "flux3-klein": "sd-flux3",
+    "flux-3-image-klein": "sd-flux3",
+}
+
+
+def profile_for(model):
+    if not model or not isinstance(model, str):
+        return DEFAULT_PROFILE
+    name = model.rsplit("/", 1)[-1]  # tolerate a "visus/..." prefix
+    if name in PROFILES:
+        return name
+    return ALIASES.get(name, DEFAULT_PROFILE)
+
+# RLock: stop_child() is called both with the lock held (reaper,
+# ensure_child, same thread) and without it (signal handler).
+lock = threading.RLock()
+proc = None
+current_profile = None
+last_use = 0.0
+in_flight = 0
+STARTED_AT = time.time()
+
+
+def log(*args):
+    print(time.strftime("%H:%M:%S"), *args, flush=True)
+
+
+def child_alive():
+    return proc is not None and proc.poll() is None
+
+
+def child_rss_mb():
+    if not child_alive() or not getattr(proc, "pid", None):
+        return None
+    try:
+        out = subprocess.run(
+            ["ps", "-o", "rss=", "-p", str(proc.pid)],
+            capture_output=True, text=True, timeout=2,
+        )
+        return round(int(out.stdout.strip()) / 1024)
+    except Exception:
+        return None
+
+
+def status_payload():
+    return {
+        "proxy_pid": os.getpid(),
+        "uptime_s": int(time.time() - STARTED_AT),
+        "idle_timeout_s": IDLE_TIMEOUT,
+        "in_flight": in_flight,
+        "seconds_since_use": int(time.time() - last_use) if last_use else None,
+        "current_profile": current_profile,
+        "child": {
+            "alive": child_alive(),
+            "pid": getattr(proc, "pid", None) if proc is not None else None,
+            "rss_mb": child_rss_mb(),
+        },
+        "profiles": {
+            name: {
+                "label": PROFILE_LABELS.get(name, name),
+                "steps": int(cmd[cmd.index("--steps") + 1]),
+                "model": os.path.basename(cmd[cmd.index("--diffusion-model") + 1]),
+            }
+            for name, cmd in PROFILES.items()
+        },
+    }
+
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _history_paths(item_id):
+    if not _SAFE_ID_RE.match(item_id):
+        return None, None
+    return (
+        os.path.join(HISTORY_DIR, f"{item_id}.png"),
+        os.path.join(HISTORY_DIR, f"{item_id}.json"),
+    )
+
+
+def _history_image_path(filename):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}\.png", filename):
+        return None
+    return os.path.join(HISTORY_DIR, filename)
+
+
+def _normalize_run(meta, item_id):
+    """Return a run dict {id, created_at, prompt, size, items} for both grouped and legacy files."""
+    if isinstance(meta.get("items"), list):
+        items = []
+        for entry in meta["items"]:
+            if not isinstance(entry, dict):
+                continue
+            e = dict(entry)
+            img_file = e.get("image_file")
+            if img_file:
+                e["image_url"] = f"/api/history/img/{img_file}"
+            items.append(e)
+        return {
+            "id": meta.get("id") or item_id,
+            "created_at": meta.get("created_at") or "",
+            "prompt": meta.get("prompt") or "",
+            "size": meta.get("size") or "",
+            "strength": meta.get("strength"),
+            "ref_image_url": f"/api/history/img/{meta['ref_image_file']}" if meta.get("ref_image_file") else None,
+            "items": items,
+        }
+    # Legacy single-image format
+    img_path, _ = _history_paths(item_id)
+    if not img_path or not os.path.isfile(img_path):
+        return None
+    entry = dict(meta)
+    entry.setdefault("id", item_id)
+    entry["image_url"] = f"/api/history/{item_id}/image.png"
+    return {
+        "id": item_id,
+        "created_at": meta.get("created_at") or "",
+        "prompt": meta.get("prompt") or "",
+        "size": meta.get("size") or "",
+        "items": [entry],
+    }
+
+
+def list_history():
+    if not os.path.isdir(HISTORY_DIR):
+        return []
+    runs = []
+    for name in sorted(os.listdir(HISTORY_DIR), reverse=True):
+        if not name.endswith(".json"):
+            continue
+        run_id = name[:-5]
+        _, meta_path = _history_paths(run_id)
+        if not meta_path:
+            continue
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if isinstance(meta, dict):
+                run = _normalize_run(meta, run_id)
+                if run and run["items"]:
+                    runs.append(run)
+        except Exception:
+            continue
+    return runs
+
+
+def save_history(payload):
+    if not isinstance(payload, dict) or not payload.get("b64_json"):
+        raise ValueError("missing b64_json")
+    img_bytes = base64.b64decode(payload["b64_json"], validate=True)
+    os.makedirs(HISTORY_DIR, exist_ok=True)
+    run_id = payload.get("run_id")
+    if run_id:
+        if not _SAFE_ID_RE.match(str(run_id)):
+            raise ValueError("invalid run_id")
+        run_id = str(run_id)
+    else:
+        run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+    _, meta_path = _history_paths(run_id)
+
+    run = None
+    if os.path.isfile(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+            if isinstance(existing, dict) and isinstance(existing.get("items"), list):
+                run = existing
+        except Exception:
+            run = None
+    if run is None:
+        run = {
+            "id": run_id,
+            "created_at": payload.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "prompt": payload.get("prompt") or "",
+            "size": payload.get("size") or "",
+            "strength": payload.get("strength"),
+            "items": [],
+        }
+        if payload.get("ref_b64_json"):
+            ref_bytes = base64.b64decode(payload["ref_b64_json"], validate=True)
+            ref_file = f"{run_id}__ref.png"
+            ref_path = _history_image_path(ref_file)
+            if ref_path:
+                with open(ref_path, "wb") as f:
+                    f.write(ref_bytes)
+                run["ref_image_file"] = ref_file
+
+    model = payload.get("model") or DEFAULT_PROFILE
+    safe_model = re.sub(r"[^A-Za-z0-9_-]+", "_", model)
+    idx = len(run["items"])
+    img_file = f"{run_id}__{idx}_{safe_model}.png"
+    img_path = _history_image_path(img_file)
+    entry = {
+        "model": model,
+        "model_label": payload.get("model_label") or PROFILE_LABELS.get(model, model),
+        "size": payload.get("size") or run["size"],
+        "steps": payload.get("steps"),
+        "cfg_scale": payload.get("cfg_scale"),
+        "seed": payload.get("seed"),
+        "sampling_method": payload.get("sampling_method") or "",
+        "scheduler": payload.get("scheduler") or "",
+        "negative_prompt": payload.get("negative_prompt") or "",
+        "duration_s": payload.get("duration_s"),
+        "peak_mb": payload.get("peak_mb"),
+        "generation_info": payload.get("generation_info") or "",
+        "image_file": img_file,
+    }
+    with open(img_path, "wb") as f:
+        f.write(img_bytes)
+    run["items"].append(entry)
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(run, f, indent=2)
+    if HISTORY_MAX_RUNS > 0 or HISTORY_MAX_MB > 0:
+        prune_history(
+            max_runs=HISTORY_MAX_RUNS or None,
+            max_mb=HISTORY_MAX_MB or None,
+        )
+    return {
+        "run_id": run_id,
+        "image_url": f"/api/history/img/{img_file}",
+    }
+
+
+def delete_history_item(item_id):
+    img_path, meta_path = _history_paths(item_id)
+    if not meta_path:
+        return False
+    removed = False
+    if os.path.isfile(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if isinstance(meta, dict) and isinstance(meta.get("items"), list):
+                if meta.get("ref_image_file"):
+                    rp = _history_image_path(meta["ref_image_file"])
+                    if rp and os.path.exists(rp):
+                        os.remove(rp)
+                for entry in meta["items"]:
+                    p = _history_image_path(entry.get("image_file") or "")
+                    if p and os.path.exists(p):
+                        os.remove(p)
+        except Exception:
+            pass
+    for p in (img_path, meta_path):
+        if os.path.exists(p):
+            os.remove(p)
+            removed = True
+    return removed
+
+
+def clear_history():
+    if not os.path.isdir(HISTORY_DIR):
+        return 0
+    runs = set()
+    for name in os.listdir(HISTORY_DIR):
+        if name.endswith(".png") or name.endswith(".json"):
+            runs.add(name.rsplit(".", 1)[0].split("__", 1)[0])
+            os.remove(os.path.join(HISTORY_DIR, name))
+    return len(runs)
+
+
+def _run_disk_bytes(meta, meta_path):
+    total = os.path.getsize(meta_path) if os.path.isfile(meta_path) else 0
+    if isinstance(meta, dict):
+        if meta.get("ref_image_file"):
+            rp = _history_image_path(meta["ref_image_file"])
+            if rp and os.path.isfile(rp):
+                total += os.path.getsize(rp)
+        for entry in (meta.get("items") or []):
+            if isinstance(entry, dict) and entry.get("image_file"):
+                ip = _history_image_path(entry["image_file"])
+                if ip and os.path.isfile(ip):
+                    total += os.path.getsize(ip)
+    return total
+
+
+def prune_history(max_runs=None, max_age_days=None, max_mb=None):
+    if not os.path.isdir(HISTORY_DIR):
+        return {"pruned_runs": 0, "freed_bytes": 0, "remaining_runs": 0, "remaining_mb": 0.0}
+    now = time.time()
+    max_age_s = float(max_age_days) * 86400.0 if max_age_days and float(max_age_days) > 0 else None
+    max_runs_n = int(max_runs) if max_runs is not None and int(max_runs) > 0 else None
+    max_bytes = int(float(max_mb) * 1024 * 1024) if max_mb is not None and float(max_mb) > 0 else None
+
+    pruned = 0
+    freed = 0
+    kept_runs = 0
+    kept_bytes = 0
+
+    for name in sorted(os.listdir(HISTORY_DIR), reverse=True):
+        if not name.endswith(".json"):
+            continue
+        run_id = name[:-5]
+        _, meta_path = _history_paths(run_id)
+        if not meta_path or not os.path.isfile(meta_path):
+            continue
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            meta = {}
+        size_b = _run_disk_bytes(meta, meta_path)
+        mtime = os.path.getmtime(meta_path)
+
+        drop = False
+        if max_age_s is not None and (now - mtime) > max_age_s:
+            drop = True
+        if max_runs_n is not None and kept_runs >= max_runs_n:
+            drop = True
+        if max_bytes is not None and (kept_bytes + size_b) > max_bytes:
+            drop = True
+
+        if drop:
+            if delete_history_item(run_id):
+                pruned += 1
+                freed += size_b
+        else:
+            kept_runs += 1
+            kept_bytes += size_b
+
+    return {
+        "pruned_runs": pruned,
+        "freed_bytes": freed,
+        "remaining_runs": kept_runs,
+        "remaining_mb": round(kept_bytes / (1024 * 1024), 2),
+    }
+
+
+def _image_dimensions(path):
+    if not os.path.isfile(SIPS_BIN):
+        return None, None
+    try:
+        out = subprocess.run(
+            [SIPS_BIN, "-g", "pixelWidth", "-g", "pixelHeight", path],
+            capture_output=True, text=True, timeout=5,
+        )
+        w = re.search(r"pixelWidth:\s*(\d+)", out.stdout)
+        h = re.search(r"pixelHeight:\s*(\d+)", out.stdout)
+        return (int(w.group(1)) if w else None, int(h.group(1)) if h else None)
+    except Exception:
+        return None, None
+
+
+def _as_bool(val, default=False):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def postprocess_image(img_bytes, opts):
+    if not img_bytes:
+        raise ValueError("empty image")
+    fmt = str(opts.get("format") or "png").strip().lower()
+    if fmt == "jpg":
+        fmt = "jpeg"
+    if fmt not in ("png", "webp", "jpeg"):
+        raise ValueError(f"unsupported format: {fmt}")
+    upscale = int(opts.get("upscale") or 1)
+    if upscale not in (1, 2, 4):
+        raise ValueError("upscale must be 1, 2, or 4")
+    target_w = int(opts.get("width") or 0)
+    target_h = int(opts.get("height") or 0)
+    if target_w < 0 or target_h < 0 or target_w > 4096 or target_h > 4096:
+        raise ValueError("width/height out of range (0..4096)")
+    quality = max(1, min(100, int(opts.get("quality") or 85)))
+    remove_bg = _as_bool(opts.get("remove_bg"), False)
+    sharpen = _as_bool(opts.get("sharpen"), upscale > 1 or target_w > 0 or target_h > 0)
+    strip_metadata = _as_bool(opts.get("strip_metadata"), True)
+    fit = str(opts.get("fit") or "stretch").strip().lower()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cur_path = os.path.join(tmp, "input.img")
+        with open(cur_path, "wb") as f:
+            f.write(img_bytes)
+
+        if remove_bg:
+            if not os.path.isfile(BG_REMOVE_BIN):
+                raise RuntimeError("background removal helper (bin/visus-bg-remove) not built")
+            nobg_path = os.path.join(tmp, "nobg.png")
+            res = subprocess.run([BG_REMOVE_BIN, cur_path, nobg_path], capture_output=True, text=True, timeout=30)
+            if res.returncode != 0 or not os.path.isfile(nobg_path):
+                raise RuntimeError((res.stderr or "background removal failed").strip())
+            cur_path = nobg_path
+
+        ext = "jpg" if fmt == "jpeg" else fmt
+        out_path = os.path.join(tmp, f"output.{ext}")
+
+        if os.path.isfile(FFMPEG_BIN):
+            vf = []
+            if target_w > 0 and target_h > 0:
+                if fit == "cover":
+                    vf.append(f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase:flags=lanczos")
+                    vf.append(f"crop={target_w}:{target_h}")
+                else:
+                    vf.append(f"scale={target_w}:{target_h}:flags=lanczos")
+            elif target_w > 0:
+                vf.append(f"scale={target_w}:-2:flags=lanczos")
+            elif target_h > 0:
+                vf.append(f"scale=-2:{target_h}:flags=lanczos")
+            elif upscale > 1:
+                vf.append(f"scale=iw*{upscale}:ih*{upscale}:flags=lanczos")
+            if sharpen and (upscale > 1 or target_w > 0 or target_h > 0):
+                vf.append("unsharp=5:5:0.75:5:5:0.0")
+            if fmt == "jpeg":
+                vf.append("format=rgb24")
+
+            cmd = [FFMPEG_BIN, "-y", "-hide_banner", "-loglevel", "error", "-i", cur_path]
+            if vf:
+                cmd += ["-vf", ",".join(vf)]
+            if strip_metadata:
+                cmd += ["-map_metadata", "-1"]
+            if fmt == "webp":
+                cmd += ["-c:v", "libwebp", "-quality", str(quality)]
+            elif fmt == "jpeg":
+                qv = max(2, min(31, round(31 - (quality / 100.0) * 29)))
+                cmd += ["-c:v", "mjpeg", "-q:v", str(qv)]
+            else:
+                cmd += ["-c:v", "png"]
+            cmd.append(out_path)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if res.returncode != 0 or not os.path.isfile(out_path):
+                raise RuntimeError((res.stderr or "ffmpeg export failed").strip())
+        elif os.path.isfile(SIPS_BIN) and fmt in ("png", "jpeg"):
+            cmd = [SIPS_BIN, "-s", "format", fmt]
+            if fmt == "jpeg":
+                cmd += ["-s", "formatOptions", str(quality)]
+            if target_w > 0 and target_h > 0:
+                cmd += ["-z", str(target_h), str(target_w)]
+            cmd += [cur_path, "--out", out_path]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            if res.returncode != 0 or not os.path.isfile(out_path):
+                raise RuntimeError((res.stderr or "sips export failed").strip())
+        else:
+            raise RuntimeError("ffmpeg is required for image export/upscaling")
+
+        with open(out_path, "rb") as f:
+            out_bytes = f.read()
+        w, h = _image_dimensions(out_path)
+        return {
+            "bytes_data": out_bytes,
+            "format": fmt,
+            "content_type": f"image/{fmt}",
+            "bytes": len(out_bytes),
+            "width": w,
+            "height": h,
+        }
+
+
+EXPORT_PACK_PRESETS = {
+    "og": {"name": "og-1200x630", "width": 1200, "height": 630, "format": "webp", "quality": 85},
+    "square": {"name": "square-1024", "width": 1024, "height": 1024, "format": "webp", "quality": 85},
+    "thumb": {"name": "thumb-512", "width": 512, "height": 512, "format": "webp", "quality": 80},
+    "story": {"name": "story-1080x1920", "width": 1080, "height": 1920, "format": "webp", "quality": 85},
+}
+
+
+def export_pack(img_bytes, opts):
+    targets = opts.get("targets")
+    if not targets:
+        preset_names = opts.get("presets") or ["og", "square", "thumb", "story"]
+        targets = [dict(EXPORT_PACK_PRESETS[p]) for p in preset_names if p in EXPORT_PACK_PRESETS]
+    if not targets:
+        raise ValueError("no valid export pack targets")
+
+    remove_bg = _as_bool(opts.get("remove_bg"), False)
+    strip_metadata = _as_bool(opts.get("strip_metadata"), True)
+    base_bytes = img_bytes
+    if remove_bg:
+        base_res = postprocess_image(img_bytes, {"remove_bg": True, "format": "png", "strip_metadata": strip_metadata})
+        base_bytes = base_res["bytes_data"]
+
+    variants = []
+    for idx, t in enumerate(targets):
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(t.get("name") or f"variant-{idx + 1}"))
+        res = postprocess_image(base_bytes, {
+            "width": t.get("width") or 0,
+            "height": t.get("height") or 0,
+            "format": t.get("format") or "webp",
+            "quality": t.get("quality") or 85,
+            "fit": t.get("fit") or "cover",
+            "sharpen": t.get("sharpen", True),
+            "strip_metadata": strip_metadata,
+        })
+        variants.append({
+            "name": name,
+            "format": res["format"],
+            "content_type": res["content_type"],
+            "width": res["width"],
+            "height": res["height"],
+            "bytes": res["bytes"],
+            "bytes_data": res["bytes_data"],
+        })
+    return variants
+
+
+def _resolve_image_from_url(image_url):
+    if not isinstance(image_url, str):
+        return None
+    if image_url.startswith("/api/history/img/"):
+        p = _history_image_path(image_url[len("/api/history/img/"):])
+        if p and os.path.isfile(p):
+            with open(p, "rb") as f:
+                return f.read()
+    elif image_url.startswith("/api/history/") and image_url.endswith("/image.png"):
+        item_id = image_url[len("/api/history/"):-len("/image.png")]
+        p, _ = _history_paths(item_id)
+        if p and os.path.isfile(p):
+            with open(p, "rb") as f:
+                return f.read()
+    return None
+
+
+def _parse_postprocess_body(body, content_type):
+    if "multipart/form-data" in (content_type or "").lower():
+        msg = BytesParser(policy=email_default).parsebytes(
+            f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode() + body
+        )
+        opts = {}
+        img_bytes = None
+        for part in msg.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            if name in ("image", "image[]"):
+                img_bytes = part.get_payload(decode=True)
+            elif name:
+                opts[name] = part.get_content().strip()
+        return img_bytes, opts
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("expected JSON object")
+    b64 = payload.get("b64_json")
+    if b64:
+        if isinstance(b64, str) and "," in b64 and b64.startswith("data:"):
+            b64 = b64.split(",", 1)[1]
+        img_bytes = base64.b64decode(b64, validate=True)
+    elif payload.get("image_url"):
+        img_bytes = _resolve_image_from_url(payload["image_url"])
+        if img_bytes is None:
+            raise ValueError("image_url not found in history")
+    else:
+        raise ValueError("missing b64_json or image_url")
+    return img_bytes, payload
+
+
+def ensure_child(model=None):
+    global proc, last_use, current_profile
+    profile = profile_for(model)
+    with lock:
+        if child_alive() and current_profile == profile:
+            last_use = time.time()
+            return True
+        if child_alive():
+            log(f"switching sd-server profile {current_profile} -> {profile}")
+            stop_child()
+        log(f"spawning sd-server ({profile})...")
+        out = open(os.path.join(BASE_DIR, "logs", "sd-server.log"), "a")
+        try:
+            proc = subprocess.Popen(
+                PROFILES[profile], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
+            )
+        finally:
+            out.close()
+        deadline = time.time() + 120
+        ready = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                log("sd-server exited early rc=", proc.returncode)
+                proc = None
+                current_profile = None
+                return False
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", CHILD_PORT, timeout=2)
+                conn.request("GET", "/v1/models")
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                log("sd-server ready")
+                ready = True
+                break
+            except OSError:
+                time.sleep(0.5)
+        last_use = time.time()
+        if not ready:
+            log("sd-server not ready after 120s - stopping it")
+            stop_child()
+            return False
+        current_profile = profile
+        return True
+
+
+def stop_child():
+    global proc, current_profile
+    with lock:
+        if child_alive():
+            child = proc
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except Exception:
+                child.kill()
+                try:
+                    child.wait(timeout=5)
+                except Exception:
+                    pass
+        proc = None
+        current_profile = None
+
+
+def reaper():
+    while True:
+        time.sleep(10)
+        with lock:
+            if (
+                child_alive()
+                and not in_flight
+                and last_use
+                and time.time() - last_use > IDLE_TIMEOUT
+            ):
+                log(f"idle {IDLE_TIMEOUT}s - stopping sd-server")
+                stop_child()
+
+
+def _extract_requested_model(body, content_type=""):
+    if not body:
+        return None
+    if "multipart/form-data" in (content_type or "").lower():
+        m = re.search(rb'name="model"(?:;[^\r\n]*)?\r\n\r\n([^\r\n]+)', body)
+        if m:
+            return m.group(1).decode("utf-8", errors="ignore").strip()
+        return None
+    try:
+        data = json.loads(body)
+        if isinstance(data, dict):
+            return data.get("model")
+    except ValueError:
+        pass
+    return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _send(self, payload, content_type, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _send_json(self, status, payload):
+        self._send(payload, "application/json", status)
+
+    def _proxy(self, method):
+        global last_use, in_flight
+        with lock:
+            in_flight += 1
+            last_use = time.time()
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else None
+            requested_model = _extract_requested_model(body, self.headers.get("Content-Type") or "")
+            if not ensure_child(requested_model):
+                self._send_json(502, b'{"error":{"message":"sd-server failed to start"}}')
+                return
+            conn = http.client.HTTPConnection("127.0.0.1", CHILD_PORT, timeout=900)
+            headers = {
+                k: v
+                for k, v in self.headers.items()
+                if k.lower() not in ("host", "content-length", "connection", "origin", "referer")
+            }
+            try:
+                conn.request(method, self.path, body=body, headers=headers)
+                resp = conn.getresponse()
+                data = resp.read()
+                self.send_response(resp.status)
+                for k, v in resp.getheaders():
+                    if k.lower() not in ("transfer-encoding", "connection", "content-length"):
+                        self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if method != "HEAD":
+                    self.wfile.write(data)
+            except Exception as e:
+                log("proxy error:", e)
+                try:
+                    self._send_json(502, b'{"error":{"message":"proxy error"}}')
+                except Exception:
+                    pass
+            finally:
+                conn.close()
+        finally:
+            with lock:
+                in_flight -= 1
+                last_use = time.time()
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
+            try:
+                with open(os.path.join(BASE_DIR, "ui.html"), "rb") as f:
+                    self._send(f.read(), "text/html; charset=utf-8")
+            except OSError:
+                self._send_json(500, b'{"error":{"message":"ui.html missing"}}')
+            return
+        if path == "/api/status":
+            self._send_json(200, json.dumps(status_payload()).encode())
+            return
+        if path == "/api/history":
+            self._send_json(200, json.dumps({"items": list_history()}).encode())
+            return
+        if path.startswith("/api/history/img/"):
+            filename = path[len("/api/history/img/"):]
+            img_path = _history_image_path(filename)
+            if not img_path or not os.path.isfile(img_path):
+                self._send_json(404, b'{"error":{"message":"image not found"}}')
+                return
+            with open(img_path, "rb") as f:
+                self._send(f.read(), "image/png")
+            return
+        if path.startswith("/api/history/") and path.endswith("/image.png"):
+            item_id = path[len("/api/history/"):-len("/image.png")]
+            img_path, _ = _history_paths(item_id)
+            if not img_path or not os.path.isfile(img_path):
+                self._send_json(404, b'{"error":{"message":"image not found"}}')
+                return
+            with open(img_path, "rb") as f:
+                self._send(f.read(), "image/png")
+            return
+        self._proxy("GET")
+
+    def do_POST(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/history":
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                payload = json.loads(body)
+                item = save_history(payload)
+                self._send_json(201, json.dumps(item).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
+        if path == "/api/history/prune":
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                opts = json.loads(body) if body else {}
+                res = prune_history(
+                    max_runs=opts.get("max_runs"),
+                    max_age_days=opts.get("max_age_days"),
+                    max_mb=opts.get("max_mb"),
+                )
+                self._send_json(200, json.dumps(res).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
+        if path == "/api/export-pack":
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                img_bytes, opts = _parse_postprocess_body(body, self.headers.get("Content-Type") or "")
+                variants = export_pack(img_bytes, opts)
+                want_zip = _as_bool(opts.get("zip"), False) or (
+                    "zip=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+                )
+                if want_zip:
+                    import io
+                    buf = io.BytesIO()
+                    manifest = []
+                    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        for v in variants:
+                            ext = "jpg" if v["format"] == "jpeg" else v["format"]
+                            fname = f"{v['name']}.{ext}"
+                            zf.writestr(fname, v["bytes_data"])
+                            manifest.append({
+                                "file": fname, "format": v["format"],
+                                "width": v["width"], "height": v["height"], "bytes": v["bytes"],
+                            })
+                        zf.writestr("manifest.json", json.dumps({"variants": manifest}, indent=2))
+                    zbytes = buf.getvalue()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(zbytes)))
+                    self.send_header("Content-Disposition", 'attachment; filename="visus-pack.zip"')
+                    self.end_headers()
+                    self.wfile.write(zbytes)
+                else:
+                    out = {
+                        "variants": [
+                            {
+                                "name": v["name"], "format": v["format"],
+                                "content_type": v["content_type"], "width": v["width"],
+                                "height": v["height"], "bytes": v["bytes"],
+                                "b64_json": base64.b64encode(v["bytes_data"]).decode("ascii"),
+                            }
+                            for v in variants
+                        ]
+                    }
+                    self._send_json(200, json.dumps(out).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
+        if path in ("/api/unload", "/api/cleanup"):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            force = False
+            if body:
+                try:
+                    data = json.loads(body)
+                    if isinstance(data, dict):
+                        force = _as_bool(data.get("force"), False)
+                except ValueError:
+                    pass
+            with lock:
+                if in_flight > 0 and not force:
+                    self._send_json(409, json.dumps({
+                        "error": {"message": f"{in_flight} request(s) in flight; pass force=true to stop anyway"}
+                    }).encode())
+                    return
+                was_alive = child_alive()
+                prev_profile = current_profile
+                prev_rss = child_rss_mb() if was_alive else 0
+                if was_alive:
+                    log(f"manual unload requested ({prev_profile}) - stopping sd-server")
+                    stop_child()
+            self._send_json(200, json.dumps({
+                "unloaded": was_alive,
+                "was_alive": was_alive,
+                "previous_profile": prev_profile,
+                "freed_rss_mb": prev_rss or 0,
+            }).encode())
+            return
+        if path == "/mcp":
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                if BASE_DIR not in sys.path:
+                    sys.path.insert(0, BASE_DIR)
+                import mcp_server
+                msg = json.loads(body)
+                resp = mcp_server.handle_mcp_rpc(msg, base_url="http://127.0.0.1:3921")
+                if resp is None:
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                else:
+                    self._send_json(200, json.dumps(resp).encode())
+            except Exception as e:
+                err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(e)}}
+                self._send_json(400, json.dumps(err).encode())
+            return
+        if path in ("/api/postprocess", "/api/export", "/api/upscale", "/api/remove-bg"):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                img_bytes, opts = _parse_postprocess_body(body, self.headers.get("Content-Type") or "")
+                if path == "/api/upscale" and "upscale" not in opts:
+                    opts["upscale"] = 2
+                if path == "/api/remove-bg" and "remove_bg" not in opts:
+                    opts["remove_bg"] = True
+                res = postprocess_image(img_bytes, opts)
+                raw = "raw=1" in (self.path.split("?", 1)[1] if "?" in self.path else "")
+                if raw:
+                    ext = "jpg" if res["format"] == "jpeg" else res["format"]
+                    self.send_response(200)
+                    self.send_header("Content-Type", res["content_type"])
+                    self.send_header("Content-Length", str(res["bytes"]))
+                    self.send_header("Content-Disposition", f'attachment; filename="visus-export.{ext}"')
+                    self.end_headers()
+                    self.wfile.write(res["bytes_data"])
+                else:
+                    out = {
+                        "b64_json": base64.b64encode(res["bytes_data"]).decode("ascii"),
+                        "format": res["format"],
+                        "content_type": res["content_type"],
+                        "bytes": res["bytes"],
+                        "width": res["width"],
+                        "height": res["height"],
+                    }
+                    self._send_json(200, json.dumps(out).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
+        self._proxy("POST")
+
+    def do_DELETE(self):
+        path = self.path.split("?", 1)[0]
+        if path == "/api/history":
+            cleared = clear_history()
+            self._send_json(200, json.dumps({"cleared": cleared}).encode())
+            return
+        if path.startswith("/api/history/"):
+            item_id = path[len("/api/history/"):]
+            if delete_history_item(item_id):
+                self._send_json(200, json.dumps({"deleted": item_id}).encode())
+            else:
+                self._send_json(404, b'{"error":{"message":"item not found"}}')
+            return
+        self._send_json(404, b'{"error":{"message":"not found"}}')
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def _handle_term(signum, frame):
+    stop_child()
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
+    signal.signal(signal.SIGTERM, _handle_term)
+    signal.signal(signal.SIGINT, _handle_term)
+    threading.Thread(target=reaper, daemon=True).start()
+    log(f"sd-proxy listening on 3921, idle timeout {IDLE_TIMEOUT}s")
+    ThreadingHTTPServer(("0.0.0.0", 3921), Handler).serve_forever()

@@ -1,0 +1,1442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visus — Image Console</title>
+<style>
+  :root {
+    --paper: #f4f0e8;
+    --ink: #211d18;
+    --ink-soft: #5c554b;
+    --line: #ddd3c2;
+    --accent: #bc5320;
+    --accent-ink: #fff7ef;
+    --panel: #fbf8f2;
+    --ok: #3d7a3a;
+    --idle: #9a8f7d;
+    --err: #a83224;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto;
+    max-width: 1080px;
+    padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 40px) 64px;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
+    line-height: 1.45;
+  }
+  .eyebrow {
+    font-size: 12px; letter-spacing: .22em; text-transform: uppercase;
+    color: var(--accent); font-weight: 700; margin: 0 0 6px;
+  }
+  h1 {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+    font-size: clamp(30px, 5vw, 44px); line-height: 1.05; margin: 0 0 8px; font-weight: 600;
+  }
+  .lede { color: var(--ink-soft); max-width: 62ch; margin: 0 0 28px; }
+  h2 {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+    font-size: 22px; margin: 40px 0 12px; font-weight: 600;
+  }
+  .readout {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .readout .cell { padding: 12px 16px 14px; border-right: 1px solid var(--line); }
+  .readout .cell:last-child { border-right: 0; }
+  .readout dt { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 4px; }
+  .readout dd { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .readout .sub { display: block; font-size: 12px; font-weight: 400; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); margin-right: 7px; vertical-align: 1px; }
+  .dot.on { background: var(--ok); }
+  form { margin-top: 8px; }
+  label.field { display: block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 22px 0 8px; font-weight: 700; }
+  textarea, select, input[type="number"], input[type="text"] {
+    width: 100%; font: inherit; color: var(--ink);
+    background: var(--panel); border: 1px solid var(--line); padding: 12px 14px;
+  }
+  textarea:focus, select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  .model-block { border-bottom: 1px solid var(--line); }
+  .model-row {
+    display: flex; gap: 12px; align-items: baseline; padding: 10px 2px;
+    cursor: pointer;
+  }
+  .model-row input { accent-color: var(--accent); width: 17px; height: 17px; transform: translateY(2px); }
+  .model-name { font-weight: 700; }
+  .model-note { color: var(--ink-soft); font-size: 14px; }
+  details.model-settings { padding: 0 0 10px 29px; }
+  details.model-settings summary {
+    cursor: pointer; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--ink-soft); font-weight: 700; user-select: none; display: inline-block;
+  }
+  details.model-settings[open] summary { color: var(--accent); }
+  .settings-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px 14px; margin-top: 10px; padding: 12px 14px;
+    border: 1px solid var(--line); background: var(--panel);
+  }
+  .settings-grid .field { margin: 0 0 5px; }
+  .settings-grid .span-all { grid-column: 1 / -1; }
+  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin-top: 24px; }
+  .row .grow { flex: 1 1 200px; }
+  .row .grow select { width: 100%; }
+  button {
+    font: inherit; font-weight: 700; cursor: pointer;
+    background: var(--accent); color: var(--accent-ink); border: 0;
+    padding: 13px 26px; letter-spacing: .02em;
+  }
+  button:disabled { opacity: .45; cursor: wait; }
+  button:not(:disabled):hover { filter: brightness(1.07); }
+  #progress { color: var(--accent); font-weight: 600; margin-top: 12px; min-height: 1.4em; }
+  .empty {
+    border: 1px dashed var(--line); color: var(--ink-soft);
+    padding: 28px 22px; background: var(--panel); max-width: 62ch;
+  }
+  .results-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 40px 0 12px; }
+  .results-head h2 { margin: 0; }
+  .btn-ghost {
+    background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
+    padding: 6px 12px; font-size: 13px; font-weight: 600;
+  }
+  .btn-ghost:hover:not(:disabled) { color: var(--err); border-color: var(--err); filter: none; }
+  .grid { display: flex; flex-direction: column; gap: 16px; }
+  .run-card { border: 1px solid var(--line); background: var(--panel); }
+  .run-summary {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+    padding: 12px 16px; cursor: pointer; user-select: none;
+  }
+  .run-summary:hover { background: rgba(0, 0, 0, .02); }
+  .run-card.open .run-thumbs { display: none; }
+  .run-thumbs { display: flex; gap: 8px; flex-shrink: 0; }
+  .run-thumb {
+    width: 104px; height: 104px; background: #e9e1d2; border: 1px solid var(--line);
+    object-fit: cover; display: block;
+  }
+  .run-thumb-wrap { position: relative; flex-shrink: 0; }
+  .run-thumb-badge {
+    position: absolute; top: 4px; left: 4px; background: rgba(33, 29, 24, .82);
+    color: var(--paper); font-size: 10px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; padding: 2px 5px;
+  }
+  .run-info { flex: 1 1 200px; min-width: 0; }
+  .run-prompt {
+    margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--ink-soft);
+    word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .run-card.open .run-prompt { -webkit-line-clamp: unset; color: var(--ink); font-weight: 600; font-size: 14px; }
+  .run-meta { margin: 0; font-size: 12px; color: var(--ink-soft); }
+  .ref-box {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+    padding: 12px 14px; border: 1px dashed var(--line); background: var(--panel);
+  }
+  .ref-box.dragover { border-color: var(--accent); background: #f6ede2; }
+  .ref-preview {
+    width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line);
+    background: #e9e1d2; display: block; cursor: zoom-in;
+  }
+  .ref-preview[hidden] { display: none; }
+  .ref-controls { flex: 1 1 220px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .ref-strength { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-soft); }
+  .ref-strength[hidden] { display: none; }
+  .ref-strength input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .ref-strength output { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 32px; }
+  .run-controls { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .run-toggle { font-size: 13px; font-weight: 600; color: var(--accent); }
+  .run-columns {
+    display: none; padding: 0 16px 16px; border-top: 1px solid var(--line);
+    padding-top: 16px; gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+  .run-card.open .run-columns { display: grid; }
+  .run-columns.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .run-columns.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 900px) { .run-columns.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 780px) { .run-columns.cols-3, .run-columns.cols-4 { grid-template-columns: 1fr; } }
+  .card { border: 1px solid var(--line); background: var(--paper); display: flex; flex-direction: column; }
+  .card.ref-card .card-title { color: var(--accent); }
+  .card-title { margin: 0; padding: 10px 14px; font-weight: 700; font-size: 15px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .card figure { margin: 0; aspect-ratio: 1; background: #e9e1d2; }
+  .card img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+  .card-actions {
+    margin-top: auto; padding: 0 12px 12px; display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .card-actions .btn-ghost { padding: 4px 9px; font-size: 12px; }
+  .custom-size { display: flex; gap: 10px; align-items: end; }
+  .custom-size[hidden] { display: none; }
+  .custom-size input { width: 96px; padding: 10px 10px; }
+  dialog#lightbox {
+    width: 100vw; height: 100dvh; max-width: none; max-height: none;
+    margin: 0; padding: 0; border: 0; background: rgba(18, 15, 12, .92);
+    color: var(--paper); display: none; flex-direction: column;
+  }
+  dialog#lightbox[open] { display: flex; }
+  dialog#lightbox::backdrop { background: transparent; }
+  .lb-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px 16px; padding: 12px 18px; border-bottom: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(18, 15, 12, .85);
+  }
+  .lb-title { font-weight: 700; font-size: 15px; }
+  .lb-sub { font-size: 13px; color: #c7bdb0; margin-left: 10px; }
+  .lb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .lb-btn {
+    background: rgba(255, 255, 255, .1); color: var(--paper); border: 1px solid rgba(255, 255, 255, .2);
+    padding: 6px 11px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none;
+  }
+  .lb-btn:hover { background: rgba(255, 255, 255, .2); filter: none; }
+  .lb-zoom-label { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 46px; text-align: center; color: #c7bdb0; }
+  .lb-stage {
+    flex: 1 1 0; min-height: 0; overflow: hidden; display: grid; place-items: center;
+    cursor: zoom-in; user-select: none; touch-action: none;
+  }
+  .lb-stage.zoomed { cursor: grab; }
+  .lb-stage.dragging { cursor: grabbing; }
+  dialog#exportDialog {
+    width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+    padding: 0; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+  }
+  dialog#exportDialog::backdrop { background: rgba(18, 15, 12, .65); }
+  .exp-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .exp-head h3 { margin: 0; font-family: "Palatino Linotype", Georgia, serif; font-size: 20px; }
+  .exp-body { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 18px; }
+  @media (max-width: 640px) { .exp-body { grid-template-columns: 1fr; } }
+  .exp-preview-wrap {
+    border: 1px solid var(--line); aspect-ratio: 1; display: grid; place-items: center;
+    background-color: #eee;
+    background-image: linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%);
+    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
+  .exp-preview-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .exp-info { font-size: 13px; color: var(--ink-soft); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .exp-form { display: flex; flex-direction: column; gap: 10px; }
+  .exp-form .field { margin: 0 0 4px; }
+  .exp-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .exp-checks { display: flex; flex-direction: column; gap: 6px; font-size: 14px; margin-top: 4px; }
+  .exp-checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .exp-checks input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .exp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
+  .exp-actions a.btn-primary {
+    background: var(--accent); color: var(--accent-ink); padding: 9px 16px;
+    font-weight: 700; font-size: 13px; text-decoration: none; display: inline-block;
+  }
+  .lb-stage img {
+    max-width: calc(100vw - 48px); max-height: calc(100dvh - 100px);
+    object-fit: contain; transform-origin: center center; will-change: transform;
+    pointer-events: none;
+  }
+  .card .pending {
+    height: 100%; display: grid; place-items: center; color: var(--ink-soft);
+    animation: pulse 1.6s ease-in-out infinite; text-align: center; padding: 16px;
+  }
+  @keyframes pulse { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .card .pending { animation: none; } }
+  .card dl { margin: 0; padding: 8px 12px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; }
+  .card dt { color: var(--ink-soft); }
+  .card dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-all; }
+  .card .err { color: var(--err); }
+  .footnote { color: var(--ink-soft); font-size: 13px; margin-top: 36px; max-width: 62ch; }
+</style>
+</head>
+<body>
+<p class="eyebrow">Visus · Mac mini image service</p>
+<h1>Image console</h1>
+<p class="lede">One prompt, several models: each selected model runs in turn —
+switching models reloads the engine, so generation is deliberately one at a time.</p>
+
+<section aria-label="Service status">
+  <dl class="readout">
+    <div class="cell"><dt>Proxy</dt><dd><span class="dot" id="proxyDot"></span><span id="stProxy">…</span><span class="sub" id="stUptime"></span></dd></div>
+    <div class="cell"><dt>Engine</dt><dd><span class="dot" id="engineDot"></span><span id="stEngine">…</span><span class="sub" id="stProfile"></span></dd></div>
+    <div class="cell"><dt>Engine memory</dt><dd id="stMemory">…</dd></div>
+    <div class="cell"><dt>Requests</dt><dd id="stInflight">…</dd></div>
+    <div class="cell"><dt>Idle timeout</dt><dd id="stIdle">…</dd></div>
+  </dl>
+</section>
+
+<form id="genForm">
+  <label class="field" for="prompt">Prompt</label>
+  <textarea id="prompt" rows="3" required placeholder="a red fox standing in falling snow, cinematic photograph"></textarea>
+
+  <label class="field" for="refImage">Reference image (optional · img2img)</label>
+  <div class="ref-box" id="refBox">
+    <img class="ref-preview" id="refPreview" alt="Reference preview" hidden>
+    <div class="ref-controls">
+      <input type="file" id="refImage" accept="image/png,image/jpeg,image/webp">
+      <select id="refMode" hidden aria-label="Image mode">
+        <option value="img2img" selected>Img2Img (all models)</option>
+        <option value="edit">Reference edit (FLUX.2 / FLUX.3 only)</option>
+      </select>
+      <label class="ref-strength" id="refStrengthWrap" hidden>
+        <span>Strength</span>
+        <input type="range" id="refStrength" min="0" max="1" step="0.05" value="0.50" title="Lower values (0.35–0.55) preserve the reference image better, especially on Z-Image Turbo">
+        <output id="refStrengthOut">0.50</output>
+      </label>
+      <button type="button" class="btn-ghost" id="clearRefBtn" hidden>Clear</button>
+      <span class="model-note" id="refNote" hidden>Z-Image Turbo does not support reference-edit mode and will be skipped.</span>
+    </div>
+  </div>
+
+  <span class="field" id="modelsLabel">Models</span>
+  <fieldset aria-labelledby="modelsLabel">
+    <div class="model-block">
+      <label class="model-row"><input type="checkbox" name="model" value="sd-cpp-local" checked>
+        <span><span class="model-name">FLUX.2 Klein 4B</span> <span class="model-note">· <span data-steps="sd-cpp-local">4</span> steps · fastest · Apache-2.0</span></span></label>
+      <details class="model-settings" data-model="sd-cpp-local"><summary>Settings</summary></details>
+    </div>
+    <div class="model-block">
+      <label class="model-row"><input type="checkbox" name="model" value="sd-zimage" checked>
+        <span><span class="model-name">Z-Image Turbo</span> <span class="model-note">· <span data-steps="sd-zimage">8</span> steps · text &amp; photorealism · Apache-2.0</span></span></label>
+      <details class="model-settings" data-model="sd-zimage"><summary>Settings</summary></details>
+    </div>
+    <div class="model-block">
+      <label class="model-row"><input type="checkbox" name="model" value="sd-flux3" checked>
+        <span><span class="model-name">FLUX.3 Image Klein</span> <span class="model-note">· <span data-steps="sd-flux3">16</span> steps · highest quality · Kommunity license</span></span></label>
+      <details class="model-settings" data-model="sd-flux3"><summary>Settings</summary></details>
+    </div>
+  </fieldset>
+
+  <div class="row">
+    <div class="grow">
+      <label class="field" for="size">Size / Aspect</label>
+      <select id="size">
+        <option value="128x128">1:1 · 128 × 128 (quick test)</option>
+        <option value="256x256">1:1 · 256 × 256</option>
+        <option value="512x512" selected>1:1 · 512 × 512</option>
+        <option value="768x768">1:1 · 768 × 768</option>
+        <option value="1024x1024">1:1 · 1024 × 1024</option>
+        <option value="768x576">4:3 · 768 × 576</option>
+        <option value="1024x768">4:3 · 1024 × 768</option>
+        <option value="1024x576">16:9 · 1024 × 576</option>
+        <option value="768x1024">3:4 · 768 × 1024</option>
+        <option value="576x1024">9:16 · 576 × 1024</option>
+        <option value="custom">Custom W × H…</option>
+      </select>
+    </div>
+    <div class="custom-size" id="customSizeWrap" hidden>
+      <div>
+        <label class="field" for="customW">Width</label>
+        <input type="number" id="customW" min="64" max="2048" step="16" value="640">
+      </div>
+      <div>
+        <label class="field" for="customH">Height</label>
+        <input type="number" id="customH" min="64" max="2048" step="16" value="480">
+      </div>
+    </div>
+    <div>
+      <label class="field" for="variations">Variations</label>
+      <select id="variations">
+        <option value="1" selected>1</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>
+    </div>
+    <button type="submit" id="generateBtn">Generate with each model</button>
+  </div>
+  <p id="progress" aria-live="polite"></p>
+</form>
+
+<div class="results-head">
+  <h2>Results</h2>
+  <div style="display:flex;gap:8px;">
+    <button type="button" class="btn-ghost" id="pruneBtn" hidden>Prune old…</button>
+    <button type="button" class="btn-ghost" id="clearAllBtn" hidden>Clear all</button>
+  </div>
+</div>
+<div id="results">
+  <p class="empty" id="emptyState">No images yet. Enter a prompt, tick at least one model, and generate — results appear here in order, each with its timings, steps, seed, and peak engine memory.</p>
+  <div class="grid" id="grid"></div>
+</div>
+
+<p class="footnote">Peak memory is the sd-server RSS sampled while that model generated.
+Step counts and seeds are per the profile that ran. The proxy itself idles at
+~15 MB; the engine unloads after the idle timeout shown above.</p>
+
+<dialog id="lightbox" aria-label="Expanded image">
+  <div class="lb-bar">
+    <div><span class="lb-title" id="lbTitle"></span><span class="lb-sub" id="lbSub"></span></div>
+    <div class="lb-actions">
+      <button type="button" class="lb-btn" id="lbZoomOut" title="Zoom out">−</button>
+      <span class="lb-zoom-label" id="lbZoomLabel">Fit</span>
+      <button type="button" class="lb-btn" id="lbZoomIn" title="Zoom in">+</button>
+      <button type="button" class="lb-btn" id="lbReset">Fit</button>
+      <a class="lb-btn" id="lbDownload" download="visus-image.png">Download</a>
+      <button type="button" class="lb-btn" id="lbClose">Close</button>
+    </div>
+  </div>
+  <div class="lb-stage" id="lbStage"><img id="lbImg" alt=""></div>
+</dialog>
+
+<dialog id="exportDialog" aria-label="Prod export &amp; post-process">
+  <div class="exp-head">
+    <h3>Prod Export &amp; Post-process</h3>
+    <button type="button" class="btn-ghost" id="expClose">Close</button>
+  </div>
+  <div class="exp-body">
+    <div>
+      <div class="exp-preview-wrap"><img id="expImg" alt="Export preview"></div>
+      <div class="exp-info" id="expInfo">Original image</div>
+    </div>
+    <div class="exp-form">
+      <div class="exp-row2">
+        <div>
+          <label class="field" for="expFormat">Format</label>
+          <select id="expFormat">
+            <option value="webp" selected>WebP</option>
+            <option value="png">PNG</option>
+            <option value="jpeg">JPEG</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" for="expQuality">Quality</label>
+          <input type="number" id="expQuality" min="1" max="100" value="85">
+        </div>
+      </div>
+      <div>
+        <label class="field" for="expUpscale">Local Upscale (Lanczos + sharpen)</label>
+        <select id="expUpscale">
+          <option value="1" selected>1× (Original)</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </div>
+      <div class="exp-row2">
+        <div>
+          <label class="field" for="expW">Width (optional)</label>
+          <input type="number" id="expW" min="16" max="4096" placeholder="Auto">
+        </div>
+        <div>
+          <label class="field" for="expH">Height (optional)</label>
+          <input type="number" id="expH" min="16" max="4096" placeholder="Auto">
+        </div>
+      </div>
+      <div class="exp-checks">
+        <label><input type="checkbox" id="expRemoveBg"> Remove background (Apple Vision)</label>
+        <label><input type="checkbox" id="expStripMeta" checked> Strip metadata</label>
+      </div>
+      <div class="exp-actions">
+        <button type="button" id="expApply">Apply</button>
+        <a class="btn-primary" id="expDownload" download="visus-prod.webp">Download</a>
+        <button type="button" class="btn-ghost" id="expPack">Download Pack (.zip)</button>
+        <button type="button" class="btn-ghost" id="expCurl">Copy API cURL</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const els = {
+  proxyDot: $("proxyDot"), stProxy: $("stProxy"), stUptime: $("stUptime"),
+  engineDot: $("engineDot"), stEngine: $("stEngine"), stProfile: $("stProfile"),
+  stMemory: $("stMemory"), stInflight: $("stInflight"), stIdle: $("stIdle"),
+  prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
+  customW: $("customW"), customH: $("customH"), variations: $("variations"),
+  btn: $("generateBtn"),
+  refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
+  refMode: $("refMode"), refNote: $("refNote"),
+  refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
+  refStrengthOut: $("refStrengthOut"), clearRef: $("clearRefBtn"),
+  progress: $("progress"), grid: $("grid"), empty: $("emptyState"),
+  form: $("genForm"), clearAll: $("clearAllBtn"), prune: $("pruneBtn"),
+};
+let stepsMap = { "sd-cpp-local": 4, "sd-zimage": 8, "sd-flux3": 16 };
+const modelLabels = {
+  "sd-cpp-local": "FLUX.2 Klein 4B",
+  "sd-zimage": "Z-Image Turbo",
+  "sd-flux3": "FLUX.3 Image Klein",
+};
+const modelLabel = (id) => modelLabels[id] || id;
+const SAMPLERS = ["euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "lcm", "ddim_trailing", "tcd", "res_multistep", "res_2s", "er_sde", "lms"];
+const SCHEDULERS = ["discrete", "karras", "exponential", "ays", "gits", "sgm_uniform", "simple", "smoothstep", "kl_optimal", "lcm", "bong_tangent", "flux2", "flux", "beta"];
+
+function initModelSettings() {
+  for (const details of document.querySelectorAll("details.model-settings")) {
+    const m = details.dataset.model;
+    const grid = document.createElement("div");
+    grid.className = "settings-grid";
+    const mkField = (labelText, key, inputEl, spanAll = false) => {
+      const wrap = document.createElement("div");
+      if (spanAll) wrap.className = "span-all";
+      const lbl = document.createElement("label");
+      lbl.className = "field";
+      const id = `cfg-${m}-${key}`;
+      lbl.htmlFor = id;
+      lbl.textContent = labelText;
+      inputEl.id = id;
+      inputEl.dataset.key = key;
+      wrap.append(lbl, inputEl);
+      return wrap;
+    };
+    const mkNum = (min, max, step, placeholder) => {
+      const el = document.createElement("input");
+      el.type = "number";
+      if (min != null) el.min = String(min);
+      if (max != null) el.max = String(max);
+      if (step != null) el.step = String(step);
+      el.placeholder = placeholder;
+      return el;
+    };
+    const mkSelect = (defaultLabel, opts) => {
+      const sel = document.createElement("select");
+      const def = document.createElement("option");
+      def.value = "";
+      def.textContent = defaultLabel;
+      sel.appendChild(def);
+      for (const o of opts) {
+        const opt = document.createElement("option");
+        opt.value = o;
+        opt.textContent = o;
+        sel.appendChild(opt);
+      }
+      return sel;
+    };
+    const neg = document.createElement("input");
+    neg.type = "text";
+    neg.placeholder = "Optional — what to avoid";
+    grid.append(
+      mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
+      mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
+      mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
+      mkField("Seed", "seed", mkNum(null, null, 1, "Random (-1)")),
+      mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
+      mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
+      mkField("Negative prompt", "negative_prompt", neg, true),
+    );
+    details.appendChild(grid);
+  }
+}
+initModelSettings();
+let generating = false;
+let peakMb = 0;
+let active = null; // {t0, durEl} of the in-flight card
+
+const fmtUptime = (s) => {
+  s = Math.max(0, s | 0);
+  const h = String((s / 3600) | 0).padStart(2, "0");
+  const m = String(((s % 3600) / 60) | 0).padStart(2, "0");
+  const sec = String(s % 60).padStart(2, "0");
+  return `up ${h}:${m}:${sec}`;
+};
+const fmtDur = (sec) => sec < 90 ? `${sec.toFixed(1)}s` : `${(sec / 60) | 0}m ${String(Math.round(sec % 60)).padStart(2, "0")}s`;
+
+function renderStatus(s) {
+  els.proxyDot.classList.add("on");
+  els.stProxy.textContent = `Running · pid ${s.proxy_pid}`;
+  els.stUptime.textContent = fmtUptime(s.uptime_s);
+  const alive = s.child && s.child.alive;
+  els.engineDot.classList.toggle("on", !!alive);
+  els.stEngine.textContent = alive ? "Loaded" : "Stopped (idle)";
+  els.stProfile.textContent = alive ? s.current_profile : "spawns on first request";
+  els.stMemory.textContent = alive && s.child.rss_mb != null ? `${s.child.rss_mb} MB` : "—";
+  els.stInflight.textContent = s.in_flight;
+  els.stIdle.textContent = `${s.idle_timeout_s}s`;
+  if (s.profiles) {
+    for (const [name, p] of Object.entries(s.profiles)) {
+      stepsMap[name] = p.steps;
+      if (p.label) modelLabels[name] = p.label;
+      const el = document.querySelector(`[data-steps="${name}"]`);
+      if (el) el.textContent = p.steps;
+      const stepInput = document.getElementById(`cfg-${name}-steps`);
+      if (stepInput) stepInput.placeholder = `Default (${p.steps})`;
+    }
+  }
+}
+
+async function pollStatus() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    renderStatus(s);
+    if (generating && s.child && s.child.rss_mb != null) {
+      peakMb = Math.max(peakMb, s.child.rss_mb);
+    }
+    if (active) active.durEl.textContent = fmtDur((performance.now() - active.t0) / 1000);
+  } catch (e) {
+    els.proxyDot.classList.remove("on");
+    els.stProxy.textContent = "Unreachable";
+  }
+}
+setInterval(pollStatus, 1500);
+pollStatus();
+
+function parseInfo(text, key) {
+  const m = (text || "").match(new RegExp(`(?:^|\\n)\\s*${key} = ([^\\n]+)`));
+  return m ? m[1].trim() : "";
+}
+
+function metaRow(card, pairs) {
+  const dl = document.createElement("dl");
+  for (const [k, v] of pairs) {
+    const dt = document.createElement("dt"); dt.textContent = k;
+    const dd = document.createElement("dd"); dd.textContent = v;
+    if (k === "Duration") dd.dataset.dur = "1";
+    dl.append(dt, dd);
+  }
+  card.appendChild(dl);
+  return dl.querySelector('[data-dur="1"]');
+}
+
+function updateResultsChrome() {
+  const hasCards = els.grid.children.length > 0;
+  els.empty.style.display = hasCards ? "none" : "";
+  els.clearAll.hidden = !hasCards;
+  els.prune.hidden = !hasCards;
+}
+
+function buildConfigPairs(cfg) {
+  const extra = [];
+  if (cfg.cfg_scale != null && cfg.cfg_scale !== "") extra.push(["CFG scale", String(cfg.cfg_scale)]);
+  if (cfg.sampling_method) extra.push(["Sampler", cfg.sampling_method]);
+  if (cfg.scheduler) extra.push(["Scheduler", cfg.scheduler]);
+  if (cfg.negative_prompt) extra.push(["Negative", cfg.negative_prompt]);
+  return extra;
+}
+
+function createRunCard(run, { open = false } = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = "run-card" + (open ? " open" : "");
+
+  const summary = document.createElement("div");
+  summary.className = "run-summary";
+  const thumbs = document.createElement("div");
+  thumbs.className = "run-thumbs";
+  const info = document.createElement("div");
+  info.className = "run-info";
+  const promptEl = document.createElement("p");
+  promptEl.className = "run-prompt";
+  promptEl.textContent = run.prompt || "(no prompt)";
+  const metaEl = document.createElement("p");
+  metaEl.className = "run-meta";
+  const startedText = run.created_at ? new Date(run.created_at).toLocaleString() : "—";
+  const labels = (run.items || []).map((it) => modelLabel(it.model) || it.model_label || it.model);
+  const img2imgNote = run.strength != null ? ` · img2img (${run.strength})` : (run.ref_image_url ? " · ref edit" : "");
+  metaEl.textContent = `${startedText} · ${run.size || "—"}${img2imgNote} · ${labels.join(" · ")}`;
+  info.append(promptEl, metaEl);
+
+  const controls = document.createElement("div");
+  controls.className = "run-controls";
+  const toggle = document.createElement("span");
+  toggle.className = "run-toggle";
+  toggle.textContent = open ? "Hide ▾" : "Compare ▸";
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn-ghost";
+  delBtn.textContent = "Delete";
+  delBtn.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const id = wrap.dataset.runId;
+    if (id) {
+      delBtn.disabled = true;
+      try {
+        const resp = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (!resp.ok && resp.status !== 404) throw new Error(`HTTP ${resp.status}`);
+      } catch (e) {
+        delBtn.disabled = false;
+        els.progress.textContent = `Delete failed: ${e.message}`;
+        return;
+      }
+    }
+    wrap.remove();
+    updateResultsChrome();
+  });
+  controls.append(toggle, delBtn);
+  summary.append(thumbs, info, controls);
+
+  summary.addEventListener("click", () => {
+    const isOpen = wrap.classList.toggle("open");
+    toggle.textContent = isOpen ? "Hide ▾" : "Compare ▸";
+  });
+
+  const cols = document.createElement("div");
+  const totalCols = (run.items || []).length + (run.ref_image_url || run.has_ref ? 1 : 0);
+  cols.className = "run-columns" + (totalCols >= 4 ? " cols-4" : totalCols === 3 ? " cols-3" : "");
+
+  wrap.append(summary, cols);
+  if (run.id) wrap.dataset.runId = run.id;
+  return { wrap, thumbs, cols, delBtn };
+}
+
+function resolveSize() {
+  if (els.size.value !== "custom") return els.size.value;
+  const w = Math.max(64, Math.min(2048, parseInt(els.customW.value, 10) || 512));
+  const h = Math.max(64, Math.min(2048, parseInt(els.customH.value, 10) || 512));
+  return `${w}x${h}`;
+}
+els.size.addEventListener("change", () => { els.customSizeWrap.hidden = els.size.value !== "custom"; });
+
+async function useImageAsInput(src, filename = "reference.png") {
+  try {
+    const resp = await fetch(src);
+    const blob = await resp.blob();
+    const file = new File([blob], filename, { type: blob.type || "image/png" });
+    setRefFile(file);
+    els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
+    els.progress.textContent = "Loaded image as reference input.";
+  } catch (e) {
+    els.progress.textContent = `Could not load image: ${e.message}`;
+  }
+}
+
+function shellEscapeSingle(str) {
+  return "'" + String(str).replace(/'/g, "'\\''") + "'";
+}
+
+function buildCurlCommand(run, item) {
+  const base = window.location.origin;
+  const prompt = run.prompt || "";
+  const size = item.size || run.size || "512x512";
+  const [w, h] = size.split("x").map((n) => parseInt(n, 10) || 512);
+  const seedNum = item.seed != null && item.seed !== "—" && item.seed !== "" ? parseInt(item.seed, 10) : null;
+  const isImg2Img = run.strength != null || item.strength != null;
+  const isEdit = !isImg2Img && !!(run.ref_image_url || run.has_ref);
+
+  if (isEdit) {
+    const extra = {};
+    if (item.steps != null) extra.steps = item.steps;
+    if (item.cfg_scale != null) extra.cfg_scale = item.cfg_scale;
+    if (Number.isFinite(seedNum)) extra.seed = seedNum;
+    if (item.sampling_method) extra.sampling_method = item.sampling_method;
+    if (item.scheduler) extra.scheduler = item.scheduler;
+    if (item.negative_prompt) extra.negative_prompt = item.negative_prompt;
+    const p = Object.keys(extra).length
+      ? `${prompt}\n<sd_cpp_extra_args>${JSON.stringify(extra)}</sd_cpp_extra_args>`
+      : prompt;
+    return [
+      `curl -X POST ${base}/v1/images/edits`,
+      `  -F "image[]=@input.png"`,
+      `  -F "model=${item.model}"`,
+      `  -F "size=${size}"`,
+      `  -F "n=1"`,
+      `  -F ${shellEscapeSingle("prompt=" + p)}`,
+    ].join(" \\\n");
+  }
+
+  if (isImg2Img) {
+    const payload = {
+      model: item.model,
+      init_images: ["<BASE64_PNG>"],
+      prompt,
+      denoising_strength: item.strength ?? run.strength ?? 0.5,
+      steps: item.steps ?? stepsMap[item.model] ?? 4,
+      cfg_scale: item.cfg_scale ?? 1.0,
+      width: w,
+      height: h,
+    };
+    if (Number.isFinite(seedNum)) payload.seed = seedNum;
+    if (item.negative_prompt) payload.negative_prompt = item.negative_prompt;
+    if (item.sampling_method) payload.sampler_name = item.sampling_method;
+    if (item.scheduler) payload.scheduler = item.scheduler;
+    return `curl -X POST ${base}/sdapi/v1/img2img \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify(payload, null, 2))}`;
+  }
+
+  const payload = { model: item.model, prompt, size, n: 1 };
+  if (item.steps != null) payload.steps = item.steps;
+  if (item.cfg_scale != null) payload.cfg_scale = item.cfg_scale;
+  if (Number.isFinite(seedNum)) payload.seed = seedNum;
+  if (item.sampling_method) payload.sampling_method = item.sampling_method;
+  if (item.scheduler) payload.scheduler = item.scheduler;
+  if (item.negative_prompt) payload.negative_prompt = item.negative_prompt;
+  return `curl -X POST ${base}/v1/images/generations \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify(payload, null, 2))}`;
+}
+
+function attachCardButtons(card, getSrc, getRunAndItem) {
+  const actions = document.createElement("div");
+  actions.className = "card-actions";
+  const useBtn = document.createElement("button");
+  useBtn.type = "button";
+  useBtn.className = "btn-ghost";
+  useBtn.textContent = "Use as input";
+  useBtn.disabled = !getSrc();
+  useBtn.addEventListener("click", () => {
+    const src = getSrc();
+    if (src) useImageAsInput(src, `${getRunAndItem().item.model || "visus"}.png`);
+  });
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn-ghost";
+  copyBtn.textContent = "Copy cURL";
+  copyBtn.addEventListener("click", async () => {
+    const { run, item } = getRunAndItem();
+    const cmd = buildCurlCommand(run, item);
+    try {
+      await navigator.clipboard.writeText(cmd);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy cURL"; }, 1500);
+    } catch (e) {
+      els.progress.textContent = "Clipboard copy failed — check browser permissions.";
+    }
+  });
+  const exportBtn = document.createElement("button");
+  exportBtn.type = "button";
+  exportBtn.className = "btn-ghost";
+  exportBtn.textContent = "Export…";
+  exportBtn.disabled = !getSrc();
+  exportBtn.addEventListener("click", () => {
+    const src = getSrc();
+    if (src) openExportDialog(src, getRunAndItem().item);
+  });
+
+  actions.append(useBtn, copyBtn, exportBtn);
+  card.appendChild(actions);
+  return { useBtn, copyBtn, exportBtn };
+}
+
+function addColumnCard(cols, thumbs, item, pendingText = null, run = null, labelSuffix = "") {
+  const card = document.createElement("div");
+  card.className = "card";
+  const title = document.createElement("p");
+  title.className = "card-title";
+  title.textContent = (modelLabel(item.model) || item.model_label || item.model) + labelSuffix;
+  card.appendChild(title);
+
+  const figure = document.createElement("figure");
+  let currentSrc = item.image_url || null;
+  if (pendingText) {
+    const pending = document.createElement("div");
+    pending.className = "pending";
+    pending.textContent = pendingText;
+    figure.appendChild(pending);
+  } else if (item.image_url) {
+    const img = document.createElement("img");
+    img.src = item.image_url;
+    img.alt = item.model_label || item.model || "";
+    img.loading = "lazy";
+    img.addEventListener("click", () => openLightbox(
+      img.src,
+      modelLabel(item.model) || item.model_label || item.model,
+      `${item.size || ""} · ${item.steps ? item.steps + " steps" : ""}`.replace(/^ · | · $/g, "")
+    ));
+    figure.appendChild(img);
+    const thumb = document.createElement("img");
+    thumb.className = "run-thumb";
+    thumb.src = item.image_url;
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumbs.appendChild(thumb);
+  }
+  card.appendChild(figure);
+
+  const durEl = metaRow(card, [
+    ["Duration", item.duration_s != null ? fmtDur(item.duration_s) : "0.0s"],
+    ["Steps", item.steps != null ? String(item.steps) : "—"],
+    ["Seed", item.seed != null && item.seed !== "" ? String(item.seed) : "—"],
+    ["Peak memory", item.peak_mb ? `${Math.round(item.peak_mb)} MB` : "—"],
+    ...buildConfigPairs(item),
+  ]);
+  const liveItem = { ...item };
+  const { useBtn, exportBtn } = attachCardButtons(card, () => currentSrc, () => ({ run: run || {}, item: liveItem }));
+  cols.appendChild(card);
+  return { card, figure, durEl, useBtn, exportBtn, liveItem, setSrc: (s) => { currentSrc = s; useBtn.disabled = !s; exportBtn.disabled = !s; } };
+}
+
+function addReferenceCard(cols, thumbs, refUrl, strength) {
+  const card = document.createElement("div");
+  card.className = "card ref-card";
+  const title = document.createElement("p");
+  title.className = "card-title";
+  title.textContent = "Reference image";
+  card.appendChild(title);
+
+  const figure = document.createElement("figure");
+  const img = document.createElement("img");
+  img.src = refUrl;
+  img.alt = "Reference image";
+  img.loading = "lazy";
+  const modeText = strength != null ? `Img2Img · strength ${strength}` : "Reference edit";
+  img.addEventListener("click", () => openLightbox(img.src, "Reference image", modeText));
+  figure.appendChild(img);
+  card.appendChild(figure);
+
+  metaRow(card, [
+    ["Mode", strength != null ? "Img2Img" : "Ref edit"],
+    ...(strength != null ? [["Strength", String(strength)]] : []),
+  ]);
+  cols.appendChild(card);
+
+  const wrap = document.createElement("div");
+  wrap.className = "run-thumb-wrap";
+  const thumb = document.createElement("img");
+  thumb.className = "run-thumb";
+  thumb.src = refUrl;
+  thumb.alt = "Reference";
+  thumb.loading = "lazy";
+  const badge = document.createElement("span");
+  badge.className = "run-thumb-badge";
+  badge.textContent = "Ref";
+  wrap.append(thumb, badge);
+  thumbs.appendChild(wrap);
+}
+
+function renderSavedRun(run, open = false) {
+  const { wrap, thumbs, cols } = createRunCard(run, { open });
+  if (run.ref_image_url) {
+    addReferenceCard(cols, thumbs, run.ref_image_url, run.strength);
+  }
+  for (const item of (run.items || [])) {
+    addColumnCard(cols, thumbs, item, null, run);
+  }
+  els.grid.appendChild(wrap);
+}
+
+async function loadHistory() {
+  try {
+    const data = await (await fetch("/api/history")).json();
+    const items = data.items || [];
+    for (let i = 0; i < items.length; i++) renderSavedRun(items[i], i === 0);
+    updateResultsChrome();
+  } catch (e) {
+    // Non-fatal: history endpoint may be unavailable during proxy restart
+  }
+}
+
+function readModelOverrides(model) {
+  const overrides = {};
+  const box = document.querySelector(`details.model-settings[data-model="${model}"]`);
+  if (!box) return overrides;
+  const val = (key) => (box.querySelector(`[data-key="${key}"]`)?.value ?? "").trim();
+  const steps = parseInt(val("steps"), 10);
+  if (Number.isFinite(steps) && steps > 0) overrides.steps = steps;
+  const strength = parseFloat(val("strength"));
+  if (Number.isFinite(strength) && strength >= 0 && strength <= 1) overrides.strength = strength;
+  const cfgScale = parseFloat(val("cfg_scale"));
+  if (Number.isFinite(cfgScale) && cfgScale >= 0) overrides.cfg_scale = cfgScale;
+  const seed = parseInt(val("seed"), 10);
+  if (Number.isFinite(seed)) overrides.seed = seed;
+  if (val("sampling_method")) overrides.sampling_method = val("sampling_method");
+  if (val("scheduler")) overrides.scheduler = val("scheduler");
+  if (val("negative_prompt")) overrides.negative_prompt = val("negative_prompt");
+  return overrides;
+}
+
+let currentRefFile = null;
+let currentRefObjectUrl = null;
+
+function updateRefControls() {
+  const hasFile = !!currentRefFile;
+  const isEdit = els.refMode.value === "edit";
+  els.refPreview.hidden = !hasFile;
+  els.refMode.hidden = !hasFile;
+  els.clearRef.hidden = !hasFile;
+  els.refStrengthWrap.hidden = !hasFile || isEdit;
+  els.refNote.hidden = !hasFile || !isEdit;
+}
+
+function setRefFile(file) {
+  if (currentRefObjectUrl) {
+    URL.revokeObjectURL(currentRefObjectUrl);
+    currentRefObjectUrl = null;
+  }
+  currentRefFile = file || null;
+  if (currentRefFile) {
+    currentRefObjectUrl = URL.createObjectURL(currentRefFile);
+    els.refPreview.src = currentRefObjectUrl;
+  } else {
+    els.refImage.value = "";
+    els.refPreview.removeAttribute("src");
+  }
+  updateRefControls();
+}
+
+els.refImage.addEventListener("change", () => setRefFile(els.refImage.files[0] || null));
+els.refMode.addEventListener("change", updateRefControls);
+els.clearRef.addEventListener("click", () => setRefFile(null));
+els.refStrength.addEventListener("input", () => { els.refStrengthOut.textContent = Number(els.refStrength.value).toFixed(2); });
+els.refPreview.addEventListener("click", () => {
+  if (els.refPreview.src) openLightbox(els.refPreview.src, "Reference image", currentRefFile?.name || "");
+});
+els.refBox.addEventListener("dragover", (ev) => { ev.preventDefault(); els.refBox.classList.add("dragover"); });
+els.refBox.addEventListener("dragleave", () => els.refBox.classList.remove("dragover"));
+els.refBox.addEventListener("drop", (ev) => {
+  ev.preventDefault();
+  els.refBox.classList.remove("dragover");
+  const file = ev.dataTransfer?.files?.[0];
+  if (file && file.type.startsWith("image/")) setRefFile(file);
+});
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      resolve(res.includes(",") ? res.split(",", 2)[1] : res);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function generateRun(selected, prompt, size, variations = 1) {
+  const started = new Date();
+  const refFile = currentRefFile;
+  const refMode = refFile ? els.refMode.value : null;
+  const strength = (refFile && refMode === "img2img") ? parseFloat(els.refStrength.value) : null;
+  const refB64 = refFile ? await fileToBase64(refFile).catch(() => null) : null;
+  const [width, height] = size.split("x").map((n) => parseInt(n, 10) || 512);
+  const runStub = {
+    created_at: started.toISOString(),
+    prompt,
+    size,
+    strength,
+    has_ref: !!refB64,
+    items: selected.flatMap((m) => Array.from({ length: variations }, () => ({ model: m }))),
+  };
+  const { wrap, thumbs, cols, delBtn } = createRunCard(runStub, { open: true });
+  delBtn.disabled = true;
+  els.grid.prepend(wrap);
+  updateResultsChrome();
+
+  if (refB64) {
+    addReferenceCard(cols, thumbs, "data:image/png;base64," + refB64, strength);
+  }
+
+  const slots = [];
+  for (const model of selected) {
+    const overrides = readModelOverrides(model);
+    const effectiveSteps = overrides.steps ?? stepsMap[model] ?? "—";
+    for (let v = 1; v <= variations; v++) {
+      const suffix = variations > 1 ? ` #${v}` : "";
+      const slot = addColumnCard(cols, thumbs, {
+        model,
+        size,
+        steps: effectiveSteps,
+        seed: overrides.seed,
+        ...overrides,
+      }, `Waiting…`, runStub, suffix);
+      slots.push({ model, overrides, effectiveSteps, ...slot });
+    }
+  }
+
+  let runId = null;
+  for (let i = 0; i < slots.length; i++) {
+    const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
+    const pending = figure.querySelector(".pending");
+    pending.textContent = `Generating with ${modelLabel(model)}…`;
+    const t0 = performance.now();
+    peakMb = 0;
+    generating = true;
+    active = { t0, durEl };
+    els.progress.textContent = `Generating ${i + 1} of ${slots.length}: ${modelLabel(model)}…`;
+
+    try {
+      let b64 = null;
+      let info = "";
+      let finalSteps = String(effectiveSteps);
+      let finalSeed = overrides.seed != null ? String(overrides.seed) : "—";
+
+      if (refFile && refMode === "edit") {
+        if (model === "sd-zimage") {
+          throw new Error("Z-Image Turbo does not support reference-edit mode (use Img2Img instead)");
+        }
+        const fd = new FormData();
+        fd.append("image[]", refFile, refFile.name || "input.png");
+        fd.append("model", model);
+        fd.append("size", size);
+        fd.append("n", "1");
+        const promptWithArgs = Object.keys(overrides).length
+          ? `${prompt}\n<sd_cpp_extra_args>${JSON.stringify(overrides)}</sd_cpp_extra_args>`
+          : prompt;
+        fd.append("prompt", promptWithArgs);
+        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
+        const item = (data.data || [])[0] || {};
+        if (!item.b64_json) throw new Error("response contained no image");
+        b64 = item.b64_json;
+        info = item.generation_info || "";
+        finalSteps = parseInfo(info, "steps") || finalSteps;
+        finalSeed = parseInfo(info, "seed") || finalSeed;
+      } else if (refFile && refMode === "img2img") {
+        if (!refB64) throw new Error("could not read reference image");
+        const modelStrength = Number.isFinite(overrides.strength) ? overrides.strength : (Number.isFinite(strength) ? strength : 0.50);
+        const payload = {
+          model,
+          init_images: [refB64],
+          prompt,
+          negative_prompt: overrides.negative_prompt || "",
+          denoising_strength: modelStrength,
+          steps: overrides.steps ?? stepsMap[model] ?? 4,
+          cfg_scale: overrides.cfg_scale ?? 1.0,
+          seed: overrides.seed ?? -1,
+          width,
+          height,
+        };
+        if (overrides.sampling_method) payload.sampler_name = overrides.sampling_method;
+        if (overrides.scheduler) payload.scheduler = overrides.scheduler;
+        const resp = await fetch("/sdapi/v1/img2img", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
+        b64 = (data.images || [])[0];
+        if (!b64) throw new Error("response contained no image");
+        info = typeof data.info === "string" ? data.info : JSON.stringify(data.info || {});
+        try {
+          const parsed = JSON.parse(info);
+          if (parsed.steps != null) finalSteps = String(parsed.steps);
+          if (Array.isArray(parsed.all_seeds) && parsed.all_seeds[0] != null) finalSeed = String(parsed.all_seeds[0]);
+        } catch (e) {}
+      } else {
+        const resp = await fetch("/v1/images/generations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
+        const item = (data.data || [])[0] || {};
+        if (!item.b64_json) throw new Error("response contained no image");
+        b64 = item.b64_json;
+        info = item.generation_info || "";
+        finalSteps = parseInfo(info, "steps") || finalSteps;
+        finalSeed = parseInfo(info, "seed") || finalSeed;
+      }
+
+      const src = "data:image/png;base64," + b64;
+      setSrc(src);
+      liveItem.steps = parseInt(finalSteps, 10) || effectiveSteps;
+      liveItem.seed = finalSeed !== "—" ? finalSeed : null;
+      if (refFile && refMode === "img2img") {
+        liveItem.strength = Number.isFinite(overrides.strength) ? overrides.strength : (Number.isFinite(strength) ? strength : 0.50);
+      }
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = modelLabel(model);
+      img.addEventListener("click", () => openLightbox(img.src, modelLabel(model), size));
+      figure.replaceChildren(img);
+
+      const thumb = document.createElement("img");
+      thumb.className = "run-thumb";
+      thumb.src = src;
+      thumb.alt = "";
+      thumbs.appendChild(thumb);
+
+      const durationSec = (performance.now() - t0) / 1000;
+      const rows = card.querySelectorAll("dd");
+      rows[1].textContent = finalSteps;
+      rows[2].textContent = finalSeed;
+      rows[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+
+      const saveResp = await fetch("/api/history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          run_id: runId,
+          created_at: started.toISOString(),
+          prompt,
+          strength,
+          ref_b64_json: runId ? null : refB64,
+          negative_prompt: overrides.negative_prompt || "",
+          model,
+          model_label: modelLabel(model),
+          size,
+          steps: parseInt(finalSteps, 10) || effectiveSteps,
+          cfg_scale: overrides.cfg_scale ?? null,
+          seed: finalSeed !== "—" ? finalSeed : null,
+          sampling_method: overrides.sampling_method || "",
+          scheduler: overrides.scheduler || "",
+          duration_s: Math.round(durationSec * 10) / 10,
+          peak_mb: peakMb ? Math.round(peakMb) : null,
+          generation_info: info,
+          b64_json: b64,
+        }),
+      });
+      if (saveResp.ok) {
+        const saved = await saveResp.json();
+        runId = saved.run_id;
+        wrap.dataset.runId = runId;
+      }
+    } catch (e) {
+      pending.classList.remove("pending");
+      pending.classList.add("err");
+      pending.textContent = `Failed: ${e.message}`;
+      card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+    } finally {
+      generating = false;
+      active = null;
+      durEl.textContent = fmtDur((performance.now() - t0) / 1000);
+    }
+  }
+  delBtn.disabled = false;
+}
+
+els.prune.addEventListener("click", async () => {
+  const raw = prompt("Keep how many most recent runs?", "10");
+  if (raw === null) return;
+  const maxRuns = parseInt(raw, 10);
+  if (!Number.isFinite(maxRuns) || maxRuns < 1) return;
+  els.prune.disabled = true;
+  try {
+    const resp = await fetch("/api/history/prune", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ max_runs: maxRuns }),
+    });
+    const res = await resp.json();
+    if (!resp.ok) throw new Error((res.error && res.error.message) || `HTTP ${resp.status}`);
+    els.grid.replaceChildren();
+    await loadHistory();
+    els.progress.textContent = `Pruned ${res.pruned_runs} run(s), kept ${res.remaining_runs} (${res.remaining_mb} MB).`;
+  } catch (e) {
+    els.progress.textContent = `Prune failed: ${e.message}`;
+  } finally {
+    els.prune.disabled = false;
+  }
+});
+
+els.clearAll.addEventListener("click", async () => {
+  if (!confirm("Delete all saved images and metadata?")) return;
+  els.clearAll.disabled = true;
+  try {
+    const resp = await fetch("/api/history", { method: "DELETE" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    els.grid.replaceChildren();
+    updateResultsChrome();
+  } catch (e) {
+    els.progress.textContent = `Clear failed: ${e.message}`;
+  } finally {
+    els.clearAll.disabled = false;
+  }
+});
+
+els.form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const prompt = els.prompt.value.trim();
+  const selected = [...document.querySelectorAll('input[name="model"]:checked')].map((c) => c.value);
+  if (!prompt) { els.progress.textContent = "Enter a prompt first."; return; }
+  if (!selected.length) { els.progress.textContent = "Select at least one model."; return; }
+  const variations = Math.max(1, Math.min(4, parseInt(els.variations.value, 10) || 1));
+  const size = resolveSize();
+  els.btn.disabled = true;
+  els.btn.textContent = "Generating…";
+  await generateRun(selected, prompt, size, variations);
+  const totalCount = selected.length * variations;
+  els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  els.btn.disabled = false;
+  els.btn.textContent = "Generate with each model";
+  pollStatus();
+});
+
+const lb = {
+  dlg: $("lightbox"), stage: $("lbStage"), img: $("lbImg"),
+  title: $("lbTitle"), sub: $("lbSub"), zoomLabel: $("lbZoomLabel"),
+  download: $("lbDownload"),
+  scale: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 0, moved: false,
+};
+
+function applyLightboxTransform() {
+  lb.img.style.transform = `translate(${lb.x}px, ${lb.y}px) scale(${lb.scale})`;
+  lb.stage.classList.toggle("zoomed", lb.scale > 1.01);
+  lb.zoomLabel.textContent = lb.scale <= 1.01 ? "Fit" : `${Math.round(lb.scale * 100)}%`;
+}
+
+function resetLightboxZoom() {
+  lb.scale = 1; lb.x = 0; lb.y = 0;
+  applyLightboxTransform();
+}
+
+function setLightboxZoom(nextScale) {
+  lb.scale = Math.min(6, Math.max(1, nextScale));
+  if (lb.scale === 1) { lb.x = 0; lb.y = 0; }
+  applyLightboxTransform();
+}
+
+function openLightbox(src, title, sub) {
+  lb.img.src = src;
+  lb.img.alt = title || "";
+  lb.title.textContent = title || "";
+  lb.sub.textContent = sub || "";
+  lb.download.href = src;
+  resetLightboxZoom();
+  lb.dlg.showModal();
+}
+
+$("lbZoomIn").addEventListener("click", () => setLightboxZoom(lb.scale * 1.4));
+$("lbZoomOut").addEventListener("click", () => setLightboxZoom(lb.scale / 1.4));
+$("lbReset").addEventListener("click", resetLightboxZoom);
+$("lbClose").addEventListener("click", () => lb.dlg.close());
+
+lb.stage.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+  setLightboxZoom(lb.scale * factor);
+}, { passive: false });
+
+lb.stage.addEventListener("pointerdown", (ev) => {
+  if (ev.target === lb.stage && lb.scale <= 1.01) {
+    lb.moved = false;
+    return;
+  }
+  lb.dragging = true;
+  lb.moved = false;
+  lb.startX = ev.clientX - lb.x;
+  lb.startY = ev.clientY - lb.y;
+  lb.stage.classList.add("dragging");
+  lb.stage.setPointerCapture(ev.pointerId);
+});
+
+lb.stage.addEventListener("pointermove", (ev) => {
+  if (!lb.dragging || lb.scale <= 1.01) return;
+  const dx = ev.clientX - lb.startX;
+  const dy = ev.clientY - lb.startY;
+  if (Math.hypot(dx - lb.x, dy - lb.y) > 3) lb.moved = true;
+  lb.x = dx; lb.y = dy;
+  applyLightboxTransform();
+});
+
+lb.stage.addEventListener("pointerup", (ev) => {
+  if (lb.dragging) {
+    lb.dragging = false;
+    lb.stage.classList.remove("dragging");
+  }
+  if (!lb.moved) {
+    if (lb.scale <= 1.01) setLightboxZoom(2);
+    else resetLightboxZoom();
+  }
+});
+
+const exp = {
+  dlg: $("exportDialog"), img: $("expImg"), info: $("expInfo"),
+  format: $("expFormat"), quality: $("expQuality"), upscale: $("expUpscale"),
+  w: $("expW"), h: $("expH"), removeBg: $("expRemoveBg"), stripMeta: $("expStripMeta"),
+  apply: $("expApply"), download: $("expDownload"), curl: $("expCurl"),
+  sourceSrc: null, sourceName: "visus-prod",
+};
+
+function readExportOpts() {
+  const opts = {
+    format: exp.format.value,
+    quality: parseInt(exp.quality.value, 10) || 85,
+    upscale: parseInt(exp.upscale.value, 10) || 1,
+    remove_bg: exp.removeBg.checked,
+    strip_metadata: exp.stripMeta.checked,
+  };
+  const w = parseInt(exp.w.value, 10);
+  const h = parseInt(exp.h.value, 10);
+  if (Number.isFinite(w) && w > 0) opts.width = w;
+  if (Number.isFinite(h) && h > 0) opts.height = h;
+  return opts;
+}
+
+async function runExportPreview() {
+  if (!exp.sourceSrc) return;
+  exp.apply.disabled = true;
+  exp.apply.textContent = "Processing…";
+  exp.info.textContent = "Running post-process…";
+  try {
+    const opts = readExportOpts();
+    const payload = { ...opts };
+    if (exp.sourceSrc.startsWith("/api/history/")) {
+      payload.image_url = exp.sourceSrc;
+    } else if (exp.sourceSrc.startsWith("data:")) {
+      payload.b64_json = exp.sourceSrc;
+    } else {
+      const blob = await (await fetch(exp.sourceSrc)).blob();
+      payload.b64_json = await fileToBase64(blob);
+    }
+    const resp = await fetch("/api/postprocess", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
+    const outSrc = `data:${data.content_type};base64,${data.b64_json}`;
+    exp.img.src = outSrc;
+    exp.download.href = outSrc;
+    const ext = data.format === "jpeg" ? "jpg" : data.format;
+    exp.download.download = `${exp.sourceName}.${ext}`;
+    const kb = (data.bytes / 1024).toFixed(1);
+    const dims = data.width && data.height ? `${data.width}×${data.height} · ` : "";
+    exp.info.textContent = `${dims}${data.format.toUpperCase()} · ${kb} KB`;
+  } catch (e) {
+    exp.info.textContent = `Error: ${e.message}`;
+  } finally {
+    exp.apply.disabled = false;
+    exp.apply.textContent = "Apply";
+  }
+}
+
+function openExportDialog(src, item) {
+  exp.sourceSrc = src;
+  exp.sourceName = (item && item.model) ? `${item.model}-prod` : "visus-prod";
+  exp.img.src = src;
+  exp.download.href = src;
+  exp.download.download = `${exp.sourceName}.png`;
+  exp.info.textContent = "Click Apply to run export / upscale / background removal";
+  exp.dlg.showModal();
+}
+
+$("expClose").addEventListener("click", () => exp.dlg.close());
+exp.apply.addEventListener("click", runExportPreview);
+$("expPack").addEventListener("click", async () => {
+  if (!exp.sourceSrc) return;
+  const btn = $("expPack");
+  btn.disabled = true;
+  btn.textContent = "Packing…";
+  try {
+    const payload = {
+      remove_bg: exp.removeBg.checked,
+      strip_metadata: exp.stripMeta.checked,
+      zip: true,
+    };
+    if (exp.sourceSrc.startsWith("/api/history/")) {
+      payload.image_url = exp.sourceSrc;
+    } else if (exp.sourceSrc.startsWith("data:")) {
+      payload.b64_json = exp.sourceSrc;
+    } else {
+      const blob = await (await fetch(exp.sourceSrc)).blob();
+      payload.b64_json = await fileToBase64(blob);
+    }
+    const resp = await fetch("/api/export-pack?zip=1", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error((err.error && err.error.message) || `HTTP ${resp.status}`);
+    }
+    const zipBlob = await resp.blob();
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${exp.sourceName}-pack.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    exp.info.textContent = `Exported pack (${(zipBlob.size / 1024).toFixed(1)} KB zip: OG, Square, Thumb, Story)`;
+  } catch (e) {
+    exp.info.textContent = `Pack error: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Download Pack (.zip)";
+  }
+});
+exp.curl.addEventListener("click", async () => {
+  const opts = readExportOpts();
+  const body = exp.sourceSrc && exp.sourceSrc.startsWith("/api/history/")
+    ? { image_url: exp.sourceSrc, ...opts }
+    : { b64_json: "<BASE64_PNG>", ...opts };
+  const cmd = `curl -X POST ${window.location.origin}/api/postprocess \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify(body, null, 2))}`;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    exp.curl.textContent = "Copied!";
+    setTimeout(() => { exp.curl.textContent = "Copy API cURL"; }, 1500);
+  } catch (e) {}
+});
+
+loadHistory();
+</script>
+</body>
+</html>

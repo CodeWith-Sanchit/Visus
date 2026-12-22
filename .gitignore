@@ -1,0 +1,23 @@
+# Model weights (~9 GB) - download sources in README.md "Layout"
+models/
+
+# Logs and the start.sh lock directory
+logs/
+
+# Persisted generated images and metadata from the UI
+generated/
+
+# Prebuilt stable-diffusion.cpp binaries (141 MB; the .dylib alone
+# exceeds GitHub's 100 MB/file limit) - rebuild per README "Troubleshooting".
+# The bin/*.txt license files stay tracked.
+bin/sd-server
+bin/sd-cli
+bin/visus-bg-remove
+bin/*.dylib
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
