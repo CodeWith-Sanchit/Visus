@@ -577,6 +577,30 @@ def test_history_prune_and_export_pack():
             assert {"og-1200x630.webp", "thumb-512.webp", "manifest.json"}.issubset(names)
 
 
+def test_ui_match_reference_size():
+    """matchReferenceSize() in ui.html (run with node; skipped if node is missing)."""
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("SKIP test_ui_match_reference_size (no node)")
+        return
+    html = (PROXY_PATH.parent / "ui.html").read_text()
+    fn = re.search(r"function matchReferenceSize\(.*?\n\}\n", html, re.S).group(0)
+    script = fn + (
+        "const cases = [[1200,800],[800,1200],[300,300],[4000,100],[50,50],[100,4000]];"
+        "console.log(JSON.stringify(cases.map(c => matchReferenceSize(c[0], c[1]))));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True).stdout
+    sizes = json.loads(out)
+    assert sizes == ["1024x672", "672x1024", "288x288", "1024x64", "64x64", "64x1024"], sizes
+    for sz in sizes:
+        for side in map(int, sz.split("x")):
+            assert 64 <= side <= 2048 and side % 16 == 0, sz
+
+
 if __name__ == "__main__":
     for test in (
         test_stop_child_kills_and_rewaits,
@@ -595,6 +619,7 @@ if __name__ == "__main__":
         test_mcp_initialize_list_and_call,
         test_unload_endpoint_frees_child_and_respects_inflight,
         test_history_prune_and_export_pack,
+        test_ui_match_reference_size,
     ):
         test()
         print(f"PASS {test.__name__}")
