@@ -671,13 +671,56 @@ function createRunCard(run, { open = false } = {}) {
   return { wrap, thumbs, cols, delBtn };
 }
 
+// Size for "Match reference": longest side <= 1024 (never upscaled), sides rounded
+// down to multiples of 16, clamped to 64..2048. Pure function (tests load it).
+function matchReferenceSize(w, h) {
+  const scale = Math.min(1, 1024 / Math.max(w, h));
+  const fit = (side) => Math.max(64, Math.min(2048, Math.floor((side * scale) / 16) * 16));
+  return `${fit(w)}x${fit(h)}`;
+}
+
 function resolveSize() {
+  if (els.size.value === "match") {
+    return refDims ? matchReferenceSize(refDims.w, refDims.h) : (prevSize || "512x512");
+  }
   if (els.size.value !== "custom") return els.size.value;
   const w = Math.max(64, Math.min(2048, parseInt(els.customW.value, 10) || 512));
   const h = Math.max(64, Math.min(2048, parseInt(els.customH.value, 10) || 512));
   return `${w}x${h}`;
 }
-els.size.addEventListener("change", () => { els.customSizeWrap.hidden = els.size.value !== "custom"; });
+let refDims = null;       // natural {w, h} of the loaded reference, once decoded
+let sizeTouched = false;  // set only by the user changing #size
+let prevSize = els.size.value; // last non-"match" size, restored when the reference goes away
+els.size.addEventListener("change", () => {
+  sizeTouched = true;
+  if (els.size.value !== "match") prevSize = els.size.value;
+  els.customSizeWrap.hidden = els.size.value !== "custom";
+});
+
+function syncMatchOption() {
+  let opt = els.size.querySelector('option[value="match"]');
+  if (refDims) {
+    const added = !opt;
+    if (!opt) {
+      opt = document.createElement("option");
+      opt.value = "match";
+      els.size.insertBefore(opt, els.size.firstChild);
+    }
+    opt.textContent = `Match reference (${matchReferenceSize(refDims.w, refDims.h)})`;
+    if (added && !sizeTouched) {
+      if (els.size.value !== "match") prevSize = els.size.value;
+      els.size.value = "match";
+    }
+  } else if (opt) {
+    const wasSelected = els.size.value === "match";
+    opt.remove();
+    if (wasSelected) {
+      els.size.value = prevSize;
+      if (els.size.value !== prevSize) els.size.value = "512x512";
+    }
+  }
+  els.customSizeWrap.hidden = els.size.value !== "custom";
+}
 
 async function useImageAsInput(src, filename = "reference.png") {
   try {
@@ -943,12 +986,24 @@ function setRefFile(file) {
     currentRefObjectUrl = null;
   }
   currentRefFile = file || null;
+  refDims = null;
   if (currentRefFile) {
     currentRefObjectUrl = URL.createObjectURL(currentRefFile);
     els.refPreview.src = currentRefObjectUrl;
+    const loadedFile = currentRefFile;
+    const probe = new Image();
+    probe.onload = () => {
+      if (currentRefFile !== loadedFile) return; // replaced or cleared meanwhile
+      refDims = { w: probe.naturalWidth, h: probe.naturalHeight };
+      if (!refDims.w || !refDims.h) refDims = null;
+      syncMatchOption();
+    };
+    probe.onerror = () => { if (currentRefFile === loadedFile) syncMatchOption(); };
+    probe.src = currentRefObjectUrl;
   } else {
     els.refImage.value = "";
     els.refPreview.removeAttribute("src");
+    syncMatchOption();
   }
   updateRefControls();
 }
