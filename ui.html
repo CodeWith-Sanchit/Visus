@@ -108,6 +108,7 @@
     background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
     padding: 6px 12px; font-size: 13px; font-weight: 600;
   }
+  .btn-ghost[hidden] { display: none; }
   .btn-ghost:hover:not(:disabled) { color: var(--err); border-color: var(--err); filter: none; }
   .grid { display: flex; flex-direction: column; gap: 16px; }
   .run-card { border: 1px solid var(--line); background: var(--panel); }
@@ -250,6 +251,7 @@
   .card dl { margin: 0; padding: 8px 12px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; }
   .card dt { color: var(--ink-soft); }
   .card dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-all; }
+  .card .err.cancelled { color: var(--ink-soft); }
   .card .err { color: var(--err); height: 100%; display: grid; place-items: center; text-align: center; padding: 16px; }
   .footnote { color: var(--ink-soft); font-size: 13px; margin-top: 36px; max-width: 62ch; }
 </style>
@@ -349,6 +351,7 @@ switching models reloads the engine, so generation is deliberately one at a time
       </select>
     </div>
     <button type="submit" id="generateBtn">Generate</button>
+    <button type="button" id="stopBtn" class="btn-ghost" hidden>Stop</button>
   </div>
   <p id="progress" class="status" aria-live="polite"></p>
 </form>
@@ -455,7 +458,7 @@ const els = {
   stMemory: $("stMemory"), stInflight: $("stInflight"), stIdle: $("stIdle"),
   prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
   customW: $("customW"), customH: $("customH"), variations: $("variations"),
-  btn: $("generateBtn"),
+  btn: $("generateBtn"), stop: $("stopBtn"),
   refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
   refMode: $("refMode"), refNote: $("refNote"),
   refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
@@ -521,7 +524,11 @@ function initModelSettings() {
       mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
       mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
       mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
-      mkField("Seed", "seed", mkNum(null, null, 1, "Random (-1)")),
+      mkField("Seed", "seed", (() => {
+        const el = mkNum(null, null, 1, "Random (-1)");
+        el.title = "Variations use seed, seed+1, ...";
+        return el;
+      })()),
       mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
       mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
       mkField("Negative prompt", "negative_prompt", neg, true),
@@ -679,13 +686,56 @@ function createRunCard(run, { open = false } = {}) {
   return { wrap, thumbs, cols, delBtn };
 }
 
+// Size for "Match reference": longest side <= 1024 (never upscaled), sides rounded
+// down to multiples of 16, clamped to 64..2048. Pure function (tests load it).
+function matchReferenceSize(w, h) {
+  const scale = Math.min(1, 1024 / Math.max(w, h));
+  const fit = (side) => Math.max(64, Math.min(2048, Math.floor((side * scale) / 16) * 16));
+  return `${fit(w)}x${fit(h)}`;
+}
+
 function resolveSize() {
+  if (els.size.value === "match") {
+    return refDims ? matchReferenceSize(refDims.w, refDims.h) : (prevSize || "512x512");
+  }
   if (els.size.value !== "custom") return els.size.value;
   const w = Math.max(64, Math.min(2048, parseInt(els.customW.value, 10) || 512));
   const h = Math.max(64, Math.min(2048, parseInt(els.customH.value, 10) || 512));
   return `${w}x${h}`;
 }
-els.size.addEventListener("change", () => { els.customSizeWrap.hidden = els.size.value !== "custom"; });
+let refDims = null;       // natural {w, h} of the loaded reference, once decoded
+let sizeTouched = false;  // set only by the user changing #size
+let prevSize = els.size.value; // last non-"match" size, restored when the reference goes away
+els.size.addEventListener("change", () => {
+  sizeTouched = true;
+  if (els.size.value !== "match") prevSize = els.size.value;
+  els.customSizeWrap.hidden = els.size.value !== "custom";
+});
+
+function syncMatchOption() {
+  let opt = els.size.querySelector('option[value="match"]');
+  if (refDims) {
+    const added = !opt;
+    if (!opt) {
+      opt = document.createElement("option");
+      opt.value = "match";
+      els.size.insertBefore(opt, els.size.firstChild);
+    }
+    opt.textContent = `Match reference (${matchReferenceSize(refDims.w, refDims.h)})`;
+    if (added && !sizeTouched) {
+      if (els.size.value !== "match") prevSize = els.size.value;
+      els.size.value = "match";
+    }
+  } else if (opt) {
+    const wasSelected = els.size.value === "match";
+    opt.remove();
+    if (wasSelected) {
+      els.size.value = prevSize;
+      if (els.size.value !== prevSize) els.size.value = "512x512";
+    }
+  }
+  els.customSizeWrap.hidden = els.size.value !== "custom";
+}
 
 async function useImageAsInput(src, filename = "reference.png") {
   try {
@@ -951,12 +1001,24 @@ function setRefFile(file) {
     currentRefObjectUrl = null;
   }
   currentRefFile = file || null;
+  refDims = null;
   if (currentRefFile) {
     currentRefObjectUrl = URL.createObjectURL(currentRefFile);
     els.refPreview.src = currentRefObjectUrl;
+    const loadedFile = currentRefFile;
+    const probe = new Image();
+    probe.onload = () => {
+      if (currentRefFile !== loadedFile) return; // replaced or cleared meanwhile
+      refDims = { w: probe.naturalWidth, h: probe.naturalHeight };
+      if (!refDims.w || !refDims.h) refDims = null;
+      syncMatchOption();
+    };
+    probe.onerror = () => { if (currentRefFile === loadedFile) syncMatchOption(); };
+    probe.src = currentRefObjectUrl;
   } else {
     els.refImage.value = "";
     els.refPreview.removeAttribute("src");
+    syncMatchOption();
   }
   updateRefControls();
 }
@@ -989,8 +1051,23 @@ function fileToBase64(file) {
   });
 }
 
+function markCancelled(slot) {
+  const pending = slot.figure.querySelector(".pending");
+  if (pending) {
+    pending.classList.remove("pending", "running");
+    pending.classList.add("err", "cancelled");
+    pending.textContent = "Cancelled";
+  }
+  slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
+}
+
 async function generateRun(selected, prompt, size, variations = 1) {
   const started = new Date();
+  const ctrl = new AbortController();
+  const onStop = () => { els.stop.disabled = true; ctrl.abort(); };
+  els.stop.disabled = false;
+  els.stop.hidden = false;
+  els.stop.addEventListener("click", onStop);
   const refFile = currentRefFile;
   const refMode = refFile ? els.refMode.value : null;
   const strength = (refFile && refMode === "img2img") ? parseFloat(els.refStrength.value) : null;
@@ -1019,19 +1096,28 @@ async function generateRun(selected, prompt, size, variations = 1) {
     const effectiveSteps = overrides.steps ?? stepsMap[model] ?? "—";
     for (let v = 1; v <= variations; v++) {
       const suffix = variations > 1 ? ` #${v}` : "";
+      const slotOverrides = { ...overrides };
+      if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
         model,
         size,
         steps: effectiveSteps,
-        seed: overrides.seed,
-        ...overrides,
+        seed: slotOverrides.seed,
+        ...slotOverrides,
       }, `Waiting…`, runStub, suffix);
-      slots.push({ model, overrides, effectiveSteps, ...slot });
+      slots.push({ model, overrides: slotOverrides, effectiveSteps, ...slot });
     }
   }
 
   let runId = null;
+  let done = 0;
+  let cancelled = 0;
   for (let i = 0; i < slots.length; i++) {
+    if (ctrl.signal.aborted) {
+      markCancelled(slots[i]);
+      cancelled++;
+      continue;
+    }
     const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
     const pending = figure.querySelector(".pending");
     pending.classList.add("running");
@@ -1061,7 +1147,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           ? `${prompt}\n<sd_cpp_extra_args>${JSON.stringify(overrides)}</sd_cpp_extra_args>`
           : prompt;
         fd.append("prompt", promptWithArgs);
-        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd });
+        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd, signal: ctrl.signal });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
         const item = (data.data || [])[0] || {};
@@ -1091,6 +1177,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1107,6 +1194,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1171,12 +1259,18 @@ async function generateRun(selected, prompt, size, variations = 1) {
         const saved = await saveResp.json();
         runId = saved.run_id;
         wrap.dataset.runId = runId;
+        done++;
       }
     } catch (e) {
-      pending.classList.remove("pending", "running");
-      pending.classList.add("err");
-      pending.textContent = `Generate failed: ${e.message}`;
-      card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      if (e.name === "AbortError" || ctrl.signal.aborted) {
+        markCancelled(slots[i]);
+        cancelled++;
+      } else {
+        pending.classList.remove("pending", "running");
+        pending.classList.add("err");
+        pending.textContent = `Generate failed: ${e.message}`;
+        card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      }
     } finally {
       generating = false;
       active = null;
@@ -1184,6 +1278,9 @@ async function generateRun(selected, prompt, size, variations = 1) {
     }
   }
   delBtn.disabled = false;
+  els.stop.removeEventListener("click", onStop);
+  els.stop.hidden = true;
+  return { done, total: slots.length, stopped: cancelled > 0 };
 }
 
 els.prune.addEventListener("click", async () => {
@@ -1235,9 +1332,13 @@ els.form.addEventListener("submit", async (ev) => {
   const size = resolveSize();
   els.btn.disabled = true;
   els.btn.textContent = "Generating…";
-  await generateRun(selected, prompt, size, variations);
-  const totalCount = selected.length * variations;
-  setStatus(els.progress, `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`, "info");
+  const { done, total, stopped } = await generateRun(selected, prompt, size, variations);
+  if (stopped) {
+    setStatus(els.progress, `Stopped: ${done} of ${total} images generated.`, "info");
+  } else {
+    const totalCount = selected.length * variations;
+    setStatus(els.progress, `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`, "info");
+  }
   els.btn.disabled = false;
   els.btn.textContent = "Generate";
   pollStatus();

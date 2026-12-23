@@ -35,7 +35,8 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   `ui.html`) for live status (loaded profile, engine memory, in-flight count;
   also at `/api/status`) and to generate one prompt with several models
   sequentially, each result annotated with start time, duration, steps,
-  seed, and peak engine memory.
+  seed, and peak engine memory. A seed set in a model's Settings gives its
+  variations seed, seed+1, and so on.
 - **`sd-server`** is stable-diffusion.cpp (prebuilt macOS arm64, Metal),
   started with the loaded profile's steps (4 / 8 / 16) and `--cfg-scale 1.0`
   — critical flags: the recipe default is 20 steps × CFG 7, which takes
@@ -106,6 +107,10 @@ Tuning knobs:
 - Steps/CFG/model files: the `PROFILES` dict at the top of `sd-proxy.py`
   (one entry per Bifrost model name; requesting a different model than the
   loaded one stops sd-server and respawns it with that profile).
+- Stop button (web UI): cancels the remaining images of a running batch.
+  Finished images stay in the card and in history. Stop only abandons the
+  browser request; sd-server may finish the current image before going idle,
+  and `SD_IDLE_TIMEOUT` still applies.
 
 ## Troubleshooting
 
