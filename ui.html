@@ -1010,7 +1010,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
     for (let v = 1; v <= variations; v++) {
       const suffix = variations > 1 ? ` #${v}` : "";
       const slotOverrides = { ...overrides };
-      if (Number.isFinite(overrides.seed)) slotOverrides.seed = overrides.seed + (v - 1);
+      if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
         model,
         size,
