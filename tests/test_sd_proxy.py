@@ -577,6 +577,26 @@ def test_history_prune_and_export_pack():
             assert {"og-1200x630.webp", "thumb-512.webp", "manifest.json"}.issubset(names)
 
 
+def test_ui_match_reference_size():
+    """Size math of ui.html's matchSize(), run under node (skipped without node)."""
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        print("SKIP test_ui_match_reference_size (no node)")
+        return
+    html = (Path(__file__).resolve().parent.parent / "ui.html").read_text()
+    src = re.search(r"function matchSize\(.*?\n}\n(?=// end matchSize)", html, re.S).group(0)
+    cases = {(1200, 800): "1024x672", (800, 1200): "672x1024", (300, 300): "288x288",
+             (4000, 100): "1024x64", (50, 50): "64x64", (1024, 1024): "1024x1024"}
+    js = src + "\nconst c=%s;\nconsole.log(JSON.stringify(c.map(([w,h])=>matchSize(w,h))));" % json.dumps(
+        [list(k) for k in cases])
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == list(cases.values()), out
+
+
 if __name__ == "__main__":
     for test in (
         test_stop_child_kills_and_rewaits,
@@ -595,6 +615,7 @@ if __name__ == "__main__":
         test_mcp_initialize_list_and_call,
         test_unload_endpoint_frees_child_and_respects_inflight,
         test_history_prune_and_export_pack,
+        test_ui_match_reference_size,
     ):
         test()
         print(f"PASS {test.__name__}")

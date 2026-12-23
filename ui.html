@@ -665,13 +665,59 @@ function createRunCard(run, { open = false } = {}) {
   return { wrap, thumbs, cols, delBtn };
 }
 
+// Size for "Match reference": longest side <= 1024 (never upscaled), sides rounded
+// down to multiples of 16, clamped to 64..2048.
+function matchSize(w, h) {
+  const scale = Math.min(1, 1024 / Math.max(w, h));
+  const fit = (side) => Math.max(64, Math.min(2048, Math.floor((side * scale) / 16) * 16));
+  return `${fit(w)}x${fit(h)}`;
+}
+// end matchSize
+
+let refDims = null;
+let sizeTouched = false;
+let sizeBeforeMatch = null;
+
+function syncMatchOption() {
+  let opt = els.size.querySelector('option[value="match"]');
+  if (refDims) {
+    if (!opt) {
+      opt = document.createElement("option");
+      opt.value = "match";
+      els.size.insertBefore(opt, els.size.firstChild);
+    }
+    opt.textContent = `Match reference (${refDims.w} × ${refDims.h})`;
+    if (!sizeTouched && els.size.value !== "match") {
+      sizeBeforeMatch = els.size.value;
+      els.size.value = "match";
+      els.customSizeWrap.hidden = true;
+    }
+  } else if (opt) {
+    const wasSelected = els.size.value === "match";
+    opt.remove();
+    if (wasSelected) {
+      els.size.value = sizeBeforeMatch || "512x512";
+      if (els.size.value !== (sizeBeforeMatch || "512x512")) els.size.value = "512x512";
+      els.customSizeWrap.hidden = els.size.value !== "custom";
+    }
+    sizeBeforeMatch = null;
+  }
+}
+
 function resolveSize() {
+  if (els.size.value === "match") {
+    if (refDims) return matchSize(refDims.w, refDims.h);
+    return sizeBeforeMatch || "512x512";
+  }
   if (els.size.value !== "custom") return els.size.value;
   const w = Math.max(64, Math.min(2048, parseInt(els.customW.value, 10) || 512));
   const h = Math.max(64, Math.min(2048, parseInt(els.customH.value, 10) || 512));
   return `${w}x${h}`;
 }
-els.size.addEventListener("change", () => { els.customSizeWrap.hidden = els.size.value !== "custom"; });
+els.size.addEventListener("change", () => {
+  sizeTouched = true;
+  els.customSizeWrap.hidden = els.size.value !== "custom";
+});
 
 async function useImageAsInput(src, filename = "reference.png") {
   try {
@@ -937,12 +983,31 @@ function setRefFile(file) {
     currentRefObjectUrl = null;
   }
   currentRefFile = file || null;
+  refDims = null;
   if (currentRefFile) {
     currentRefObjectUrl = URL.createObjectURL(currentRefFile);
-    els.refPreview.src = currentRefObjectUrl;
+    const forFile = currentRefFile;
+    const img = els.refPreview;
+    const onDims = () => {
+      if (currentRefFile !== forFile) return; // stale load for a replaced file
+      img.removeEventListener("load", onDims);
+      img.removeEventListener("error", onFail);
+      refDims = img.naturalWidth && img.naturalHeight ? { w: img.naturalWidth, h: img.naturalHeight } : null;
+      syncMatchOption();
+    };
+    const onFail = () => {
+      if (currentRefFile !== forFile) return;
+      img.removeEventListener("load", onDims);
+      img.removeEventListener("error", onFail);
+      syncMatchOption();
+    };
+    img.addEventListener("load", onDims);
+    img.addEventListener("error", onFail);
+    img.src = currentRefObjectUrl;
   } else {
     els.refImage.value = "";
     els.refPreview.removeAttribute("src");
+    syncMatchOption();
   }
   updateRefControls();
 }
