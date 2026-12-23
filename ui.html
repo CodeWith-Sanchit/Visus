@@ -102,6 +102,7 @@
     background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
     padding: 6px 12px; font-size: 13px; font-weight: 600;
   }
+  .btn-ghost[hidden] { display: none; }
   .btn-ghost:hover:not(:disabled) { color: var(--err); border-color: var(--err); filter: none; }
   .grid { display: flex; flex-direction: column; gap: 16px; }
   .run-card { border: 1px solid var(--line); background: var(--panel); }
@@ -340,6 +341,7 @@ switching models reloads the engine, so generation is deliberately one at a time
       </select>
     </div>
     <button type="submit" id="generateBtn">Generate with each model</button>
+    <button type="button" id="stopBtn" class="btn-ghost" hidden>Stop</button>
   </div>
   <p id="progress" aria-live="polite"></p>
 </form>
@@ -441,7 +443,7 @@ const els = {
   stMemory: $("stMemory"), stInflight: $("stInflight"), stIdle: $("stIdle"),
   prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
   customW: $("customW"), customH: $("customH"), variations: $("variations"),
-  btn: $("generateBtn"),
+  btn: $("generateBtn"), stop: $("stopBtn"),
   refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
   refMode: $("refMode"), refNote: $("refNote"),
   refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
@@ -507,7 +509,11 @@ function initModelSettings() {
       mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
       mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
       mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
-      mkField("Seed", "seed", mkNum(null, null, 1, "Random (-1)")),
+      mkField("Seed", "seed", (() => {
+        const el = mkNum(null, null, 1, "Random (-1)");
+        el.title = "Variations use seed, seed+1, ...";
+        return el;
+      })()),
       mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
       mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
       mkField("Negative prompt", "negative_prompt", neg, true),
@@ -1030,8 +1036,23 @@ function fileToBase64(file) {
   });
 }
 
+function markCancelled(slot) {
+  const pending = slot.figure.querySelector(".pending");
+  if (pending) {
+    pending.classList.remove("pending");
+    pending.classList.add("err");
+    pending.textContent = "Cancelled";
+  }
+  slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
+}
+
 async function generateRun(selected, prompt, size, variations = 1) {
   const started = new Date();
+  const ctrl = new AbortController();
+  const onStop = () => { els.stop.disabled = true; ctrl.abort(); };
+  els.stop.disabled = false;
+  els.stop.hidden = false;
+  els.stop.addEventListener("click", onStop);
   const refFile = currentRefFile;
   const refMode = refFile ? els.refMode.value : null;
   const strength = (refFile && refMode === "img2img") ? parseFloat(els.refStrength.value) : null;
@@ -1060,19 +1081,28 @@ async function generateRun(selected, prompt, size, variations = 1) {
     const effectiveSteps = overrides.steps ?? stepsMap[model] ?? "—";
     for (let v = 1; v <= variations; v++) {
       const suffix = variations > 1 ? ` #${v}` : "";
+      const slotOverrides = { ...overrides };
+      if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
         model,
         size,
         steps: effectiveSteps,
-        seed: overrides.seed,
-        ...overrides,
+        seed: slotOverrides.seed,
+        ...slotOverrides,
       }, `Waiting…`, runStub, suffix);
-      slots.push({ model, overrides, effectiveSteps, ...slot });
+      slots.push({ model, overrides: slotOverrides, effectiveSteps, ...slot });
     }
   }
 
   let runId = null;
+  let done = 0;
+  let cancelled = 0;
   for (let i = 0; i < slots.length; i++) {
+    if (ctrl.signal.aborted) {
+      markCancelled(slots[i]);
+      cancelled++;
+      continue;
+    }
     const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
     const pending = figure.querySelector(".pending");
     pending.textContent = `Generating with ${modelLabel(model)}…`;
@@ -1101,7 +1131,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           ? `${prompt}\n<sd_cpp_extra_args>${JSON.stringify(overrides)}</sd_cpp_extra_args>`
           : prompt;
         fd.append("prompt", promptWithArgs);
-        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd });
+        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd, signal: ctrl.signal });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
         const item = (data.data || [])[0] || {};
@@ -1131,6 +1161,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1147,6 +1178,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1211,12 +1243,18 @@ async function generateRun(selected, prompt, size, variations = 1) {
         const saved = await saveResp.json();
         runId = saved.run_id;
         wrap.dataset.runId = runId;
+        done++;
       }
     } catch (e) {
-      pending.classList.remove("pending");
-      pending.classList.add("err");
-      pending.textContent = `Failed: ${e.message}`;
-      card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      if (e.name === "AbortError" || ctrl.signal.aborted) {
+        markCancelled(slots[i]);
+        cancelled++;
+      } else {
+        pending.classList.remove("pending");
+        pending.classList.add("err");
+        pending.textContent = `Failed: ${e.message}`;
+        card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      }
     } finally {
       generating = false;
       active = null;
@@ -1224,6 +1262,9 @@ async function generateRun(selected, prompt, size, variations = 1) {
     }
   }
   delBtn.disabled = false;
+  els.stop.removeEventListener("click", onStop);
+  els.stop.hidden = true;
+  return { done, total: slots.length, stopped: cancelled > 0 };
 }
 
 els.prune.addEventListener("click", async () => {
@@ -1275,9 +1316,13 @@ els.form.addEventListener("submit", async (ev) => {
   const size = resolveSize();
   els.btn.disabled = true;
   els.btn.textContent = "Generating…";
-  await generateRun(selected, prompt, size, variations);
-  const totalCount = selected.length * variations;
-  els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  const { done, total, stopped } = await generateRun(selected, prompt, size, variations);
+  if (stopped) {
+    els.progress.textContent = `Stopped - ${done} of ${total} images generated.`;
+  } else {
+    const totalCount = selected.length * variations;
+    els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  }
   els.btn.disabled = false;
   els.btn.textContent = "Generate with each model";
   pollStatus();
