@@ -509,7 +509,11 @@ function initModelSettings() {
       mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
       mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
       mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
-      mkField("Seed", "seed", mkNum(null, null, 1, "Random (-1)")),
+      mkField("Seed", "seed", (() => {
+        const el = mkNum(null, null, 1, "Random (-1)");
+        el.title = "Variations use seed, seed+1, ...";
+        return el;
+      })()),
       mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
       mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
       mkField("Negative prompt", "negative_prompt", neg, true),
@@ -1022,14 +1026,16 @@ async function generateRun(selected, prompt, size, variations = 1) {
     const effectiveSteps = overrides.steps ?? stepsMap[model] ?? "—";
     for (let v = 1; v <= variations; v++) {
       const suffix = variations > 1 ? ` #${v}` : "";
+      const slotOverrides = { ...overrides };
+      if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
         model,
         size,
         steps: effectiveSteps,
-        seed: overrides.seed,
-        ...overrides,
+        seed: slotOverrides.seed,
+        ...slotOverrides,
       }, `Waiting…`, runStub, suffix);
-      slots.push({ model, overrides, effectiveSteps, ...slot });
+      slots.push({ model, overrides: slotOverrides, effectiveSteps, ...slot });
     }
   }
 
