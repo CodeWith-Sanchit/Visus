@@ -53,13 +53,15 @@
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); margin-right: 7px; vertical-align: 1px; }
   .dot.on { background: var(--ok); }
   form { margin-top: 8px; }
-  label.field { display: block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 22px 0 8px; font-weight: 700; }
+  .field { display: block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 22px 0 8px; font-weight: 700; }
   textarea, select, input[type="number"], input[type="text"] {
     width: 100%; font: inherit; color: var(--ink);
     background: var(--panel); border: 1px solid var(--line); padding: 12px 14px;
   }
   textarea:focus, select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  fieldset { border: 0; padding: 0; margin: 0; }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  legend.field { padding: 0; float: left; width: 100%; }
+  legend.field + * { clear: both; }
   .model-block { border-bottom: 1px solid var(--line); }
   .model-row {
     display: flex; gap: 12px; align-items: baseline; padding: 10px 2px;
@@ -91,13 +93,17 @@
   }
   button:disabled { opacity: .45; cursor: wait; }
   button:not(:disabled):hover { filter: brightness(1.07); }
-  #progress { color: var(--accent); font-weight: 600; margin-top: 12px; min-height: 1.4em; }
+  .status { font-weight: 600; color: var(--ink-soft); }
+  .status[data-state="running"] { color: var(--accent); }
+  .status[data-state="error"] { color: var(--err); }
+  #progress { margin: 12px 0 0; min-height: 2.9em; }
   .empty {
     border: 1px dashed var(--line); color: var(--ink-soft);
     padding: 28px 22px; background: var(--panel); max-width: 62ch;
   }
   .results-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 40px 0 12px; }
   .results-head h2 { margin: 0; }
+  .results-head .head-actions { display: flex; gap: 8px; }
   .btn-ghost {
     background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
     padding: 6px 12px; font-size: 13px; font-weight: 600;
@@ -168,6 +174,7 @@
   }
   .card-actions .btn-ghost { padding: 4px 9px; font-size: 12px; }
   .custom-size { display: flex; gap: 10px; align-items: end; }
+  .row .field, .custom-size .field { margin: 0 0 8px; }
   .custom-size[hidden] { display: none; }
   .custom-size input { width: 96px; padding: 10px 10px; }
   dialog#lightbox {
@@ -216,7 +223,7 @@
     background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   }
   .exp-preview-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
-  .exp-info { font-size: 13px; color: var(--ink-soft); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .exp-info { font-size: 13px; margin-top: 8px; font-variant-numeric: tabular-nums; }
   .exp-form { display: flex; flex-direction: column; gap: 10px; }
   .exp-form .field { margin: 0 0 4px; }
   .exp-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -233,6 +240,8 @@
     object-fit: contain; transform-origin: center center; will-change: transform;
     pointer-events: none;
   }
+  .card .pending, .card .err { font-weight: 600; }
+  .card .pending.running { color: var(--accent); }
   .card .pending {
     height: 100%; display: grid; place-items: center; color: var(--ink-soft);
     animation: pulse 1.6s ease-in-out infinite; text-align: center; padding: 16px;
@@ -242,7 +251,8 @@
   .card dl { margin: 0; padding: 8px 12px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; }
   .card dt { color: var(--ink-soft); }
   .card dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-all; }
-  .card .err { color: var(--err); }
+  .card .err.cancelled { color: var(--ink-soft); }
+  .card .err { color: var(--err); height: 100%; display: grid; place-items: center; text-align: center; padding: 16px; }
   .footnote { color: var(--ink-soft); font-size: 13px; margin-top: 36px; max-width: 62ch; }
 </style>
 </head>
@@ -266,27 +276,8 @@ switching models reloads the engine, so generation is deliberately one at a time
   <label class="field" for="prompt">Prompt</label>
   <textarea id="prompt" rows="3" required placeholder="a red fox standing in falling snow, cinematic photograph"></textarea>
 
-  <label class="field" for="refImage">Reference image (optional · img2img)</label>
-  <div class="ref-box" id="refBox">
-    <img class="ref-preview" id="refPreview" alt="Reference preview" hidden>
-    <div class="ref-controls">
-      <input type="file" id="refImage" accept="image/png,image/jpeg,image/webp">
-      <select id="refMode" hidden aria-label="Image mode">
-        <option value="img2img" selected>Img2Img (all models)</option>
-        <option value="edit">Reference edit (FLUX.2 / FLUX.3 only)</option>
-      </select>
-      <label class="ref-strength" id="refStrengthWrap" hidden>
-        <span>Strength</span>
-        <input type="range" id="refStrength" min="0" max="1" step="0.05" value="0.50" title="Lower values (0.35–0.55) preserve the reference image better, especially on Z-Image Turbo">
-        <output id="refStrengthOut">0.50</output>
-      </label>
-      <button type="button" class="btn-ghost" id="clearRefBtn" hidden>Clear</button>
-      <span class="model-note" id="refNote" hidden>Z-Image Turbo does not support reference-edit mode and will be skipped.</span>
-    </div>
-  </div>
-
-  <span class="field" id="modelsLabel">Models</span>
-  <fieldset aria-labelledby="modelsLabel">
+  <fieldset>
+    <legend class="field" id="modelsLabel">Models</legend>
     <div class="model-block">
       <label class="model-row"><input type="checkbox" name="model" value="sd-cpp-local" checked>
         <span><span class="model-name">FLUX.2 Klein 4B</span> <span class="model-note">· <span data-steps="sd-cpp-local">4</span> steps · fastest · Apache-2.0</span></span></label>
@@ -304,9 +295,28 @@ switching models reloads the engine, so generation is deliberately one at a time
     </div>
   </fieldset>
 
+  <label class="field" for="refImage">Reference image (optional)</label>
+  <div class="ref-box" id="refBox">
+    <img class="ref-preview" id="refPreview" alt="Reference preview" hidden>
+    <div class="ref-controls">
+      <input type="file" id="refImage" accept="image/png,image/jpeg,image/webp">
+      <select id="refMode" hidden aria-label="Image mode">
+        <option value="img2img" selected>Img2img (all models)</option>
+        <option value="edit">Reference edit (FLUX.2 and FLUX.3 only)</option>
+      </select>
+      <label class="ref-strength" id="refStrengthWrap" hidden>
+        <span>Strength</span>
+        <input type="range" id="refStrength" min="0" max="1" step="0.05" value="0.50" title="Lower values (0.35–0.55) preserve the reference image better, especially on Z-Image Turbo">
+        <output id="refStrengthOut">0.50</output>
+      </label>
+      <button type="button" class="btn-ghost" id="clearRefBtn" hidden>Clear</button>
+      <span class="model-note" id="refNote" hidden>Z-Image Turbo does not support reference edit and will be skipped.</span>
+    </div>
+  </div>
+
   <div class="row">
     <div class="grow">
-      <label class="field" for="size">Size / Aspect</label>
+      <label class="field" for="size">Size</label>
       <select id="size">
         <option value="128x128">1:1 · 128 × 128 (quick test)</option>
         <option value="256x256">1:1 · 256 × 256</option>
@@ -340,21 +350,21 @@ switching models reloads the engine, so generation is deliberately one at a time
         <option value="4">4</option>
       </select>
     </div>
-    <button type="submit" id="generateBtn">Generate with each model</button>
+    <button type="submit" id="generateBtn">Generate</button>
     <button type="button" id="stopBtn" class="btn-ghost" hidden>Stop</button>
   </div>
-  <p id="progress" aria-live="polite"></p>
+  <p id="progress" class="status" aria-live="polite"></p>
 </form>
 
 <div class="results-head">
   <h2>Results</h2>
-  <div style="display:flex;gap:8px;">
+  <div class="head-actions">
     <button type="button" class="btn-ghost" id="pruneBtn" hidden>Prune old…</button>
     <button type="button" class="btn-ghost" id="clearAllBtn" hidden>Clear all</button>
   </div>
 </div>
 <div id="results">
-  <p class="empty" id="emptyState">No images yet. Enter a prompt, tick at least one model, and generate — results appear here in order, each with its timings, steps, seed, and peak engine memory.</p>
+  <p class="empty" id="emptyState">No images yet. Enter a prompt, pick a model and click Generate.</p>
   <div class="grid" id="grid"></div>
 </div>
 
@@ -379,13 +389,13 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
 
 <dialog id="exportDialog" aria-label="Prod export &amp; post-process">
   <div class="exp-head">
-    <h3>Prod Export &amp; Post-process</h3>
+    <h3>Prod export &amp; post-process</h3>
     <button type="button" class="btn-ghost" id="expClose">Close</button>
   </div>
   <div class="exp-body">
     <div>
       <div class="exp-preview-wrap"><img id="expImg" alt="Export preview"></div>
-      <div class="exp-info" id="expInfo">Original image</div>
+      <div class="exp-info status" id="expInfo">Original image</div>
     </div>
     <div class="exp-form">
       <div class="exp-row2">
@@ -403,9 +413,9 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
         </div>
       </div>
       <div>
-        <label class="field" for="expUpscale">Local Upscale (Lanczos + sharpen)</label>
+        <label class="field" for="expUpscale">Local upscale (Lanczos + sharpen)</label>
         <select id="expUpscale">
-          <option value="1" selected>1× (Original)</option>
+          <option value="1" selected>1× (original)</option>
           <option value="2">2×</option>
           <option value="4">4×</option>
         </select>
@@ -427,7 +437,7 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
       <div class="exp-actions">
         <button type="button" id="expApply">Apply</button>
         <a class="btn-primary" id="expDownload" download="visus-prod.webp">Download</a>
-        <button type="button" class="btn-ghost" id="expPack">Download Pack (.zip)</button>
+        <button type="button" class="btn-ghost" id="expPack">Download pack (.zip)</button>
         <button type="button" class="btn-ghost" id="expCurl">Copy API cURL</button>
       </div>
     </div>
@@ -437,6 +447,11 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+// One status style: "info" (default, ink-soft), "running" (accent), "error" (err).
+function setStatus(el, text, state = "info") {
+  el.textContent = text;
+  el.dataset.state = state;
+}
 const els = {
   proxyDot: $("proxyDot"), stProxy: $("stProxy"), stUptime: $("stUptime"),
   engineDot: $("engineDot"), stEngine: $("stEngine"), stProfile: $("stProfile"),
@@ -624,7 +639,7 @@ function createRunCard(run, { open = false } = {}) {
   metaEl.className = "run-meta";
   const startedText = run.created_at ? new Date(run.created_at).toLocaleString() : "—";
   const labels = (run.items || []).map((it) => modelLabel(it.model) || it.model_label || it.model);
-  const img2imgNote = run.strength != null ? ` · img2img (${run.strength})` : (run.ref_image_url ? " · ref edit" : "");
+  const img2imgNote = run.strength != null ? ` · img2img (${run.strength})` : (run.ref_image_url ? " · reference edit" : "");
   metaEl.textContent = `${startedText} · ${run.size || "—"}${img2imgNote} · ${labels.join(" · ")}`;
   info.append(promptEl, metaEl);
 
@@ -647,7 +662,7 @@ function createRunCard(run, { open = false } = {}) {
         if (!resp.ok && resp.status !== 404) throw new Error(`HTTP ${resp.status}`);
       } catch (e) {
         delBtn.disabled = false;
-        els.progress.textContent = `Delete failed: ${e.message}`;
+        setStatus(els.progress, `Delete failed: ${e.message}`, "error");
         return;
       }
     }
@@ -729,9 +744,9 @@ async function useImageAsInput(src, filename = "reference.png") {
     const file = new File([blob], filename, { type: blob.type || "image/png" });
     setRefFile(file);
     els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
-    els.progress.textContent = "Loaded image as reference input.";
+    setStatus(els.progress, "Loaded image as reference input.", "info");
   } catch (e) {
-    els.progress.textContent = `Could not load image: ${e.message}`;
+    setStatus(els.progress, `Load image failed: ${e.message}`, "error");
   }
 }
 
@@ -822,7 +837,7 @@ function attachCardButtons(card, getSrc, getRunAndItem) {
       copyBtn.textContent = "Copied!";
       setTimeout(() => { copyBtn.textContent = "Copy cURL"; }, 1500);
     } catch (e) {
-      els.progress.textContent = "Clipboard copy failed — check browser permissions.";
+      setStatus(els.progress, "Copy failed: check browser permissions.", "error");
     }
   });
   const exportBtn = document.createElement("button");
@@ -901,13 +916,13 @@ function addReferenceCard(cols, thumbs, refUrl, strength) {
   img.src = refUrl;
   img.alt = "Reference image";
   img.loading = "lazy";
-  const modeText = strength != null ? `Img2Img · strength ${strength}` : "Reference edit";
+  const modeText = strength != null ? `Img2img · strength ${strength}` : "Reference edit";
   img.addEventListener("click", () => openLightbox(img.src, "Reference image", modeText));
   figure.appendChild(img);
   card.appendChild(figure);
 
   metaRow(card, [
-    ["Mode", strength != null ? "Img2Img" : "Ref edit"],
+    ["Mode", strength != null ? "Img2img" : "Reference edit"],
     ...(strength != null ? [["Strength", String(strength)]] : []),
   ]);
   cols.appendChild(card);
@@ -1039,8 +1054,8 @@ function fileToBase64(file) {
 function markCancelled(slot) {
   const pending = slot.figure.querySelector(".pending");
   if (pending) {
-    pending.classList.remove("pending");
-    pending.classList.add("err");
+    pending.classList.remove("pending", "running");
+    pending.classList.add("err", "cancelled");
     pending.textContent = "Cancelled";
   }
   slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
@@ -1105,12 +1120,13 @@ async function generateRun(selected, prompt, size, variations = 1) {
     }
     const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
     const pending = figure.querySelector(".pending");
+    pending.classList.add("running");
     pending.textContent = `Generating with ${modelLabel(model)}…`;
     const t0 = performance.now();
     peakMb = 0;
     generating = true;
     active = { t0, durEl };
-    els.progress.textContent = `Generating ${i + 1} of ${slots.length}: ${modelLabel(model)}…`;
+    setStatus(els.progress, `Generating ${i + 1} of ${slots.length}: ${modelLabel(model)}…`, "running");
 
     try {
       let b64 = null;
@@ -1120,7 +1136,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
 
       if (refFile && refMode === "edit") {
         if (model === "sd-zimage") {
-          throw new Error("Z-Image Turbo does not support reference-edit mode (use Img2Img instead)");
+          throw new Error("Z-Image Turbo does not support reference-edit mode (use img2img instead)");
         }
         const fd = new FormData();
         fd.append("image[]", refFile, refFile.name || "input.png");
@@ -1250,9 +1266,9 @@ async function generateRun(selected, prompt, size, variations = 1) {
         markCancelled(slots[i]);
         cancelled++;
       } else {
-        pending.classList.remove("pending");
+        pending.classList.remove("pending", "running");
         pending.classList.add("err");
-        pending.textContent = `Failed: ${e.message}`;
+        pending.textContent = `Generate failed: ${e.message}`;
         card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
       }
     } finally {
@@ -1283,9 +1299,9 @@ els.prune.addEventListener("click", async () => {
     if (!resp.ok) throw new Error((res.error && res.error.message) || `HTTP ${resp.status}`);
     els.grid.replaceChildren();
     await loadHistory();
-    els.progress.textContent = `Pruned ${res.pruned_runs} run(s), kept ${res.remaining_runs} (${res.remaining_mb} MB).`;
+    setStatus(els.progress, `Pruned ${res.pruned_runs} run(s), kept ${res.remaining_runs} (${res.remaining_mb} MB).`, "info");
   } catch (e) {
-    els.progress.textContent = `Prune failed: ${e.message}`;
+    setStatus(els.progress, `Prune failed: ${e.message}`, "error");
   } finally {
     els.prune.disabled = false;
   }
@@ -1300,7 +1316,7 @@ els.clearAll.addEventListener("click", async () => {
     els.grid.replaceChildren();
     updateResultsChrome();
   } catch (e) {
-    els.progress.textContent = `Clear failed: ${e.message}`;
+    setStatus(els.progress, `Clear failed: ${e.message}`, "error");
   } finally {
     els.clearAll.disabled = false;
   }
@@ -1310,21 +1326,21 @@ els.form.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const prompt = els.prompt.value.trim();
   const selected = [...document.querySelectorAll('input[name="model"]:checked')].map((c) => c.value);
-  if (!prompt) { els.progress.textContent = "Enter a prompt first."; return; }
-  if (!selected.length) { els.progress.textContent = "Select at least one model."; return; }
+  if (!prompt) { setStatus(els.progress, "Enter a prompt first.", "error"); return; }
+  if (!selected.length) { setStatus(els.progress, "Select at least one model.", "error"); return; }
   const variations = Math.max(1, Math.min(4, parseInt(els.variations.value, 10) || 1));
   const size = resolveSize();
   els.btn.disabled = true;
   els.btn.textContent = "Generating…";
   const { done, total, stopped } = await generateRun(selected, prompt, size, variations);
   if (stopped) {
-    els.progress.textContent = `Stopped - ${done} of ${total} images generated.`;
+    setStatus(els.progress, `Stopped: ${done} of ${total} images generated.`, "info");
   } else {
     const totalCount = selected.length * variations;
-    els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+    setStatus(els.progress, `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`, "info");
   }
   els.btn.disabled = false;
-  els.btn.textContent = "Generate with each model";
+  els.btn.textContent = "Generate";
   pollStatus();
 });
 
@@ -1433,7 +1449,7 @@ async function runExportPreview() {
   if (!exp.sourceSrc) return;
   exp.apply.disabled = true;
   exp.apply.textContent = "Processing…";
-  exp.info.textContent = "Running post-process…";
+  setStatus(exp.info, "Running post-process…", "running");
   try {
     const opts = readExportOpts();
     const payload = { ...opts };
@@ -1459,9 +1475,9 @@ async function runExportPreview() {
     exp.download.download = `${exp.sourceName}.${ext}`;
     const kb = (data.bytes / 1024).toFixed(1);
     const dims = data.width && data.height ? `${data.width}×${data.height} · ` : "";
-    exp.info.textContent = `${dims}${data.format.toUpperCase()} · ${kb} KB`;
+    setStatus(exp.info, `${dims}${data.format.toUpperCase()} · ${kb} KB`, "info");
   } catch (e) {
-    exp.info.textContent = `Error: ${e.message}`;
+    setStatus(exp.info, `Export failed: ${e.message}`, "error");
   } finally {
     exp.apply.disabled = false;
     exp.apply.textContent = "Apply";
@@ -1474,7 +1490,7 @@ function openExportDialog(src, item) {
   exp.img.src = src;
   exp.download.href = src;
   exp.download.download = `${exp.sourceName}.png`;
-  exp.info.textContent = "Click Apply to run export / upscale / background removal";
+  setStatus(exp.info, "Click Apply to run export, upscale and background removal.", "info");
   exp.dlg.showModal();
 }
 
@@ -1515,12 +1531,12 @@ $("expPack").addEventListener("click", async () => {
     a.download = `${exp.sourceName}-pack.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    exp.info.textContent = `Exported pack (${(zipBlob.size / 1024).toFixed(1)} KB zip: OG, Square, Thumb, Story)`;
+    setStatus(exp.info, `Exported pack (${(zipBlob.size / 1024).toFixed(1)} KB zip: OG, Square, Thumb, Story)`, "info");
   } catch (e) {
-    exp.info.textContent = `Pack error: ${e.message}`;
+    setStatus(exp.info, `Pack failed: ${e.message}`, "error");
   } finally {
     btn.disabled = false;
-    btn.textContent = "Download Pack (.zip)";
+    btn.textContent = "Download pack (.zip)";
   }
 });
 exp.curl.addEventListener("click", async () => {
