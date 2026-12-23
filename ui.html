@@ -102,6 +102,7 @@
     background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
     padding: 6px 12px; font-size: 13px; font-weight: 600;
   }
+  .btn-ghost[hidden] { display: none; }
   .btn-ghost:hover:not(:disabled) { color: var(--err); border-color: var(--err); filter: none; }
   .grid { display: flex; flex-direction: column; gap: 16px; }
   .run-card { border: 1px solid var(--line); background: var(--panel); }
@@ -165,7 +166,6 @@
   .card-actions {
     margin-top: auto; padding: 0 12px 12px; display: flex; flex-wrap: wrap; gap: 6px;
   }
-  #stopBtn[hidden] { display: none; }
   .card-actions .btn-ghost { padding: 4px 9px; font-size: 12px; }
   .custom-size { display: flex; gap: 10px; align-items: end; }
   .custom-size[hidden] { display: none; }
@@ -341,7 +341,7 @@ switching models reloads the engine, so generation is deliberately one at a time
       </select>
     </div>
     <button type="submit" id="generateBtn">Generate with each model</button>
-    <button type="button" class="btn-ghost" id="stopBtn" hidden>Stop</button>
+    <button type="button" id="stopBtn" class="btn-ghost" hidden>Stop</button>
   </div>
   <p id="progress" aria-live="polite"></p>
 </form>
@@ -443,8 +443,7 @@ const els = {
   stMemory: $("stMemory"), stInflight: $("stInflight"), stIdle: $("stIdle"),
   prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
   customW: $("customW"), customH: $("customH"), variations: $("variations"),
-  btn: $("generateBtn"),
-  stop: $("stopBtn"),
+  btn: $("generateBtn"), stop: $("stopBtn"),
   refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
   refMode: $("refMode"), refNote: $("refNote"),
   refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
@@ -510,7 +509,11 @@ function initModelSettings() {
       mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
       mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
       mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
-      mkField("Seed", "seed", mkNum(null, null, 1, "Random (-1)")),
+      mkField("Seed", "seed", (() => {
+        const el = mkNum(null, null, 1, "Random (-1)");
+        el.title = "Variations use seed, seed+1, ...";
+        return el;
+      })()),
       mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
       mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
       mkField("Negative prompt", "negative_prompt", neg, true),
@@ -978,8 +981,23 @@ function fileToBase64(file) {
   });
 }
 
+function markCancelled(slot) {
+  const pending = slot.figure.querySelector(".pending");
+  if (pending) {
+    pending.classList.remove("pending");
+    pending.classList.add("err");
+    pending.textContent = "Cancelled";
+  }
+  slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
+}
+
 async function generateRun(selected, prompt, size, variations = 1) {
   const started = new Date();
+  const ctrl = new AbortController();
+  const onStop = () => { els.stop.disabled = true; ctrl.abort(); };
+  els.stop.disabled = false;
+  els.stop.hidden = false;
+  els.stop.addEventListener("click", onStop);
   const refFile = currentRefFile;
   const refMode = refFile ? els.refMode.value : null;
   const strength = (refFile && refMode === "img2img") ? parseFloat(els.refStrength.value) : null;
@@ -1008,37 +1026,28 @@ async function generateRun(selected, prompt, size, variations = 1) {
     const effectiveSteps = overrides.steps ?? stepsMap[model] ?? "—";
     for (let v = 1; v <= variations; v++) {
       const suffix = variations > 1 ? ` #${v}` : "";
+      const slotOverrides = { ...overrides };
+      if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
         model,
         size,
         steps: effectiveSteps,
-        seed: overrides.seed,
-        ...overrides,
+        seed: slotOverrides.seed,
+        ...slotOverrides,
       }, `Waiting…`, runStub, suffix);
-      slots.push({ model, overrides, effectiveSteps, ...slot });
+      slots.push({ model, overrides: slotOverrides, effectiveSteps, ...slot });
     }
   }
 
-  const ctrl = new AbortController();
-  const onStop = () => { ctrl.abort(); els.stop.disabled = true; };
-  els.stop.disabled = false;
-  els.stop.hidden = false;
-  els.stop.addEventListener("click", onStop);
-
-  const markCancelled = (slot) => {
-    const p = slot.figure.querySelector(".pending");
-    if (!p) return;
-    p.classList.remove("pending");
-    p.classList.add("err");
-    p.textContent = "Cancelled";
-    slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
-  };
-
   let runId = null;
   let done = 0;
-  try {
+  let cancelled = 0;
   for (let i = 0; i < slots.length; i++) {
-    if (ctrl.signal.aborted) { markCancelled(slots[i]); continue; }
+    if (ctrl.signal.aborted) {
+      markCancelled(slots[i]);
+      cancelled++;
+      continue;
+    }
     const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
     const pending = figure.querySelector(".pending");
     pending.textContent = `Generating with ${modelLabel(model)}…`;
@@ -1184,6 +1193,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
     } catch (e) {
       if (e.name === "AbortError" || ctrl.signal.aborted) {
         markCancelled(slots[i]);
+        cancelled++;
       } else {
         pending.classList.remove("pending");
         pending.classList.add("err");
@@ -1196,12 +1206,10 @@ async function generateRun(selected, prompt, size, variations = 1) {
       durEl.textContent = fmtDur((performance.now() - t0) / 1000);
     }
   }
-  } finally {
-    els.stop.removeEventListener("click", onStop);
-    els.stop.hidden = true;
-    delBtn.disabled = false;
-  }
-  return { done, total: slots.length, stopped: ctrl.signal.aborted };
+  delBtn.disabled = false;
+  els.stop.removeEventListener("click", onStop);
+  els.stop.hidden = true;
+  return { done, total: slots.length, stopped: cancelled > 0 };
 }
 
 els.prune.addEventListener("click", async () => {
@@ -1253,11 +1261,13 @@ els.form.addEventListener("submit", async (ev) => {
   const size = resolveSize();
   els.btn.disabled = true;
   els.btn.textContent = "Generating…";
-  const result = await generateRun(selected, prompt, size, variations);
-  const totalCount = selected.length * variations;
-  els.progress.textContent = result.stopped
-    ? `Stopped - ${result.done} of ${result.total} images generated.`
-    : `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  const { done, total, stopped } = await generateRun(selected, prompt, size, variations);
+  if (stopped) {
+    els.progress.textContent = `Stopped - ${done} of ${total} images generated.`;
+  } else {
+    const totalCount = selected.length * variations;
+    els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  }
   els.btn.disabled = false;
   els.btn.textContent = "Generate with each model";
   pollStatus();
