@@ -35,7 +35,8 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   `ui.html`) for live status (loaded profile, engine memory, in-flight count;
   also at `/api/status`) and to generate one prompt with several models
   sequentially, each result annotated with start time, duration, steps,
-  seed, and peak engine memory.
+  seed, and peak engine memory. A seed set in a model's Settings gives its
+  variations seed, seed+1, and so on.
 - **`sd-server`** is stable-diffusion.cpp (prebuilt macOS arm64, Metal),
   started with the loaded profile's steps (4 / 8 / 16) and `--cfg-scale 1.0`
   — critical flags: the recipe default is 20 steps × CFG 7, which takes
