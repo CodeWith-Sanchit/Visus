@@ -165,6 +165,7 @@
   .card-actions {
     margin-top: auto; padding: 0 12px 12px; display: flex; flex-wrap: wrap; gap: 6px;
   }
+  #stopBtn[hidden] { display: none; }
   .card-actions .btn-ghost { padding: 4px 9px; font-size: 12px; }
   .custom-size { display: flex; gap: 10px; align-items: end; }
   .custom-size[hidden] { display: none; }
@@ -340,6 +341,7 @@ switching models reloads the engine, so generation is deliberately one at a time
       </select>
     </div>
     <button type="submit" id="generateBtn">Generate with each model</button>
+    <button type="button" class="btn-ghost" id="stopBtn" hidden>Stop</button>
   </div>
   <p id="progress" aria-live="polite"></p>
 </form>
@@ -442,6 +444,7 @@ const els = {
   prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
   customW: $("customW"), customH: $("customH"), variations: $("variations"),
   btn: $("generateBtn"),
+  stop: $("stopBtn"),
   refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
   refMode: $("refMode"), refNote: $("refNote"),
   refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
@@ -1016,8 +1019,26 @@ async function generateRun(selected, prompt, size, variations = 1) {
     }
   }
 
+  const ctrl = new AbortController();
+  const onStop = () => { ctrl.abort(); els.stop.disabled = true; };
+  els.stop.disabled = false;
+  els.stop.hidden = false;
+  els.stop.addEventListener("click", onStop);
+
+  const markCancelled = (slot) => {
+    const p = slot.figure.querySelector(".pending");
+    if (!p) return;
+    p.classList.remove("pending");
+    p.classList.add("err");
+    p.textContent = "Cancelled";
+    slot.card.querySelectorAll("dd").forEach((dd) => { dd.textContent = "-"; });
+  };
+
   let runId = null;
+  let done = 0;
+  try {
   for (let i = 0; i < slots.length; i++) {
+    if (ctrl.signal.aborted) { markCancelled(slots[i]); continue; }
     const { model, overrides, effectiveSteps, card, figure, durEl, liveItem, setSrc } = slots[i];
     const pending = figure.querySelector(".pending");
     pending.textContent = `Generating with ${modelLabel(model)}…`;
@@ -1046,7 +1067,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           ? `${prompt}\n<sd_cpp_extra_args>${JSON.stringify(overrides)}</sd_cpp_extra_args>`
           : prompt;
         fd.append("prompt", promptWithArgs);
-        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd });
+        const resp = await fetch("/v1/images/edits", { method: "POST", body: fd, signal: ctrl.signal });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
         const item = (data.data || [])[0] || {};
@@ -1076,6 +1097,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1092,6 +1114,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }),
+          signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1156,19 +1179,29 @@ async function generateRun(selected, prompt, size, variations = 1) {
         const saved = await saveResp.json();
         runId = saved.run_id;
         wrap.dataset.runId = runId;
+        done++;
       }
     } catch (e) {
-      pending.classList.remove("pending");
-      pending.classList.add("err");
-      pending.textContent = `Failed: ${e.message}`;
-      card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      if (e.name === "AbortError" || ctrl.signal.aborted) {
+        markCancelled(slots[i]);
+      } else {
+        pending.classList.remove("pending");
+        pending.classList.add("err");
+        pending.textContent = `Failed: ${e.message}`;
+        card.querySelectorAll("dd")[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
+      }
     } finally {
       generating = false;
       active = null;
       durEl.textContent = fmtDur((performance.now() - t0) / 1000);
     }
   }
-  delBtn.disabled = false;
+  } finally {
+    els.stop.removeEventListener("click", onStop);
+    els.stop.hidden = true;
+    delBtn.disabled = false;
+  }
+  return { done, total: slots.length, stopped: ctrl.signal.aborted };
 }
 
 els.prune.addEventListener("click", async () => {
@@ -1220,9 +1253,11 @@ els.form.addEventListener("submit", async (ev) => {
   const size = resolveSize();
   els.btn.disabled = true;
   els.btn.textContent = "Generating…";
-  await generateRun(selected, prompt, size, variations);
+  const result = await generateRun(selected, prompt, size, variations);
   const totalCount = selected.length * variations;
-  els.progress.textContent = `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
+  els.progress.textContent = result.stopped
+    ? `Stopped - ${result.done} of ${result.total} images generated.`
+    : `Done — ${totalCount} image${totalCount === 1 ? "" : "s"} generated.`;
   els.btn.disabled = false;
   els.btn.textContent = "Generate with each model";
   pollStatus();

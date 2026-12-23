@@ -106,6 +106,10 @@ Tuning knobs:
 - Steps/CFG/model files: the `PROFILES` dict at the top of `sd-proxy.py`
   (one entry per Bifrost model name; requesting a different model than the
   loaded one stops sd-server and respawns it with that profile).
+- Stop button (UI): abandons the browser request only. Finished images stay
+  in history and the rest of the batch is marked "Cancelled", but sd-server
+  may finish the current image before going idle, and `SD_IDLE_TIMEOUT`
+  still applies.
 
 ## Troubleshooting
 
