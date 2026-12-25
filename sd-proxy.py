@@ -108,7 +108,8 @@ PROFILES = {
     ),
     "sd-flux3": _cmd(
         _model_path("diffusion_models", "flux3-image-klein-Q8_0.gguf"),
-        _model_path("text_encoders", "Qwen3VL-4B-Instruct-Q4_K_M.gguf"),
+        # Backup original TE: Qwen3VL-4B-Instruct-Q4_K_M.gguf
+        _model_path("text_encoders", "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"),
         _model_path("vae", "ae.safetensors"),
         steps=16,
         extra=("--sampling-method", "euler"),
