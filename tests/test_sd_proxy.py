@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -601,6 +602,97 @@ def test_ui_match_reference_size():
             assert 64 <= side <= 2048 and side % 16 == 0, sz
 
 
+def _load_proxy(frozen=False, platform=None, env=None, meipass=None):
+    """Load a fresh copy of sd-proxy.py under a patched frozen/platform/env state."""
+    saved_env = {k: os.environ.get(k) for k in ("VISUS_HOME", "LOCALAPPDATA", "HOME", "USERPROFILE", "SD_HISTORY_DIR")}
+    saved_sys = {k: getattr(sys, k, None) for k in ("frozen", "_MEIPASS", "platform")}
+    had = {k: hasattr(sys, k) for k in ("frozen", "_MEIPASS")}
+    try:
+        for k in saved_env:
+            os.environ.pop(k, None)
+        os.environ.update(env or {})
+        if frozen:
+            sys.frozen = True
+        if meipass:
+            sys._MEIPASS = meipass
+        if platform:
+            sys.platform = platform
+        sp = importlib.util.spec_from_file_location("sdproxy_fresh", PROXY_PATH)
+        mod = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(mod)
+        # data_dir() is evaluated lazily too, so capture its value now
+        mod._test_data_dir = mod.data_dir()
+        return mod
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        for k in ("frozen", "_MEIPASS"):
+            if had[k]:
+                setattr(sys, k, saved_sys[k])
+            elif hasattr(sys, k):
+                delattr(sys, k)
+        sys.platform = saved_sys["platform"]
+
+
+def test_data_dir_source_run_is_base_dir():
+    p = _load_proxy()
+    assert p._test_data_dir == p.BASE_DIR == str(PROXY_PATH.parent)
+    assert p.RESOURCE_DIR == p.BASE_DIR
+    assert p.SD_BIN == os.path.join(p.BASE_DIR, "bin", "sd-server")
+    assert p.HISTORY_DIR == os.path.join(p.BASE_DIR, "generated")
+    assert p._model_path("x") == os.path.join(p.BASE_DIR, "models", "x")
+
+
+def test_data_dir_frozen_per_user_paths():
+    home = "/fake/home"
+    p = _load_proxy(frozen=True, platform="darwin", env={"HOME": home})
+    assert p._test_data_dir == os.path.join(home, "Library", "Application Support", "Visus")
+    p = _load_proxy(frozen=True, platform="linux", env={"HOME": home})
+    assert p._test_data_dir == os.path.join(home, ".local", "share", "visus")
+    p = _load_proxy(frozen=True, platform="win32", env={"HOME": home, "LOCALAPPDATA": "/fake/local"})
+    assert p._test_data_dir == os.path.join("/fake/local", "Visus")
+
+
+def test_data_dir_visus_home_override():
+    for frozen in (True, False):
+        p = _load_proxy(frozen=frozen, platform="linux", env={"VISUS_HOME": "/custom/visus", "HOME": "/fake/home"})
+        assert p._test_data_dir == "/custom/visus", frozen
+
+
+def test_frozen_paths_live_under_data_dir_and_ui_from_resource_dir():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = os.path.join(tmp, "data")
+        res = os.path.join(tmp, "meipass")
+        os.makedirs(res)
+        with open(os.path.join(res, "ui.html"), "w") as f:
+            f.write("<html>bundled-ui</html>")
+        p = _load_proxy(frozen=True, platform="linux", env={"VISUS_HOME": data}, meipass=res)
+        assert p.RESOURCE_DIR == res
+        assert p.SD_BIN == os.path.join(data, "bin", "sd-server")
+        assert p.BG_REMOVE_BIN == os.path.join(data, "bin", "visus-bg-remove")
+        assert p._model_path("a", "b") == os.path.join(data, "models", "a", "b")
+        assert p.HISTORY_DIR == os.path.join(data, "generated")
+        assert p.LOG_DIR == os.path.join(data, "logs")
+        h = object.__new__(p.Handler)
+        h.headers = {}
+        h.wfile = io.BytesIO()
+        h._headers_buffer = []
+        h.path = "/"
+        h.requestline = "GET / HTTP/1.1"
+        h.command = "GET"
+        h.request_version = "HTTP/1.1"
+        h.do_GET()
+        assert b"bundled-ui" in h.wfile.getvalue()
+
+
+def test_frozen_history_dir_env_still_wins():
+    p = _load_proxy(frozen=True, platform="linux", env={"VISUS_HOME": "/v", "SD_HISTORY_DIR": "/elsewhere"})
+    assert p.HISTORY_DIR == "/elsewhere"
+
+
 if __name__ == "__main__":
     for test in (
         test_stop_child_kills_and_rewaits,
@@ -620,6 +712,11 @@ if __name__ == "__main__":
         test_unload_endpoint_frees_child_and_respects_inflight,
         test_history_prune_and_export_pack,
         test_ui_match_reference_size,
+        test_data_dir_source_run_is_base_dir,
+        test_data_dir_frozen_per_user_paths,
+        test_data_dir_visus_home_override,
+        test_frozen_paths_live_under_data_dir_and_ui_from_resource_dir,
+        test_frozen_history_dir_env_still_wins,
     ):
         test()
         print(f"PASS {test.__name__}")

@@ -21,3 +21,7 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# PyInstaller output
+build/
+dist/
