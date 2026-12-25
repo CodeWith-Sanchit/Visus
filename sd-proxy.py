@@ -30,17 +30,44 @@ from email.policy import default as email_default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SD_BIN = os.path.join(BASE_DIR, "bin", "sd-server")
-BG_REMOVE_BIN = os.path.join(BASE_DIR, "bin", "visus-bg-remove")
+# Read-only bundled files (ui.html, mcp_server.py): the PyInstaller unpack dir
+# when frozen, the repository folder otherwise.
+RESOURCE_DIR = getattr(sys, "_MEIPASS", BASE_DIR) if getattr(sys, "frozen", False) else BASE_DIR
+
+
+def data_dir():
+    """Folder for all writable state (logs/, models/, generated/, bin/).
+
+    VISUS_HOME wins; from source it is the repository folder; a frozen app
+    cannot write beside the executable, so it uses a per-user folder.
+    """
+    home = os.environ.get("VISUS_HOME")
+    if home:
+        return home
+    if not getattr(sys, "frozen", False):
+        return BASE_DIR
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Visus")
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, "Visus")
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "visus")
+
+
+DATA_DIR = data_dir()
+LOG_DIR = os.path.join(DATA_DIR, "logs")
+SD_BIN = os.path.join(DATA_DIR, "bin", "sd-server")
+BG_REMOVE_BIN = os.path.join(DATA_DIR, "bin", "visus-bg-remove")
 FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
 SIPS_BIN = shutil.which("sips") or "/usr/bin/sips"
-HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "generated")
+HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(DATA_DIR, "generated")
 HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
 HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
 CHILD_PORT = 3922
 IDLE_TIMEOUT = int(os.environ.get("SD_IDLE_TIMEOUT", "60"))
 def _model_path(*parts):
-    return os.path.join(BASE_DIR, "models", *parts)
+    return os.path.join(DATA_DIR, "models", *parts)
 
 
 def _cmd(diffusion, llm, vae, steps, extra=()):
@@ -645,7 +672,7 @@ def ensure_child(model=None):
             log(f"switching sd-server profile {current_profile} -> {profile}")
             stop_child()
         log(f"spawning sd-server ({profile})...")
-        out = open(os.path.join(BASE_DIR, "logs", "sd-server.log"), "a")
+        out = open(os.path.join(LOG_DIR, "sd-server.log"), "a")
         try:
             proc = subprocess.Popen(
                 PROFILES[profile], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
@@ -789,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path in ("/", "/index.html"):
             try:
-                with open(os.path.join(BASE_DIR, "ui.html"), "rb") as f:
+                with open(os.path.join(RESOURCE_DIR, "ui.html"), "rb") as f:
                     self._send(f.read(), "text/html; charset=utf-8")
             except OSError:
                 self._send_json(500, b'{"error":{"message":"ui.html missing"}}')
@@ -926,8 +953,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
             try:
-                if BASE_DIR not in sys.path:
-                    sys.path.insert(0, BASE_DIR)
+                if RESOURCE_DIR not in sys.path:
+                    sys.path.insert(0, RESOURCE_DIR)
                 import mcp_server
                 msg = json.loads(body)
                 resp = mcp_server.handle_mcp_rpc(msg, base_url="http://127.0.0.1:3921")
@@ -1000,7 +1027,8 @@ def _handle_term(signum, frame):
 
 
 if __name__ == "__main__":
-    os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
+    os.makedirs(LOG_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(SD_BIN), exist_ok=True)
     signal.signal(signal.SIGTERM, _handle_term)
     signal.signal(signal.SIGINT, _handle_term)
     threading.Thread(target=reaper, daemon=True).start()
