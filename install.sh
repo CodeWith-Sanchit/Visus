@@ -131,12 +131,12 @@ fetch "${BASE}/${ASSET}" "${TMP}/${ASSET}" || die "could not download ${BASE}/${
 fetch "${BASE}/SHA256SUMS" "${TMP}/SHA256SUMS" || die "could not download ${BASE}/SHA256SUMS"
 
 # --- verify (by file name; a missing entry aborts) -----------------------------
-EXPECTED="$(awk -v f="$ASSET" '{n=$2; sub(/^\*/, "", n); if (n == f) {print $1; exit}}' "${TMP}/SHA256SUMS")"
+EXPECTED="$(tr -d '\r' <"${TMP}/SHA256SUMS" | awk -v f="$ASSET" '{n=$2; sub(/^\*/, "", n); if (n == f) {print tolower($1); exit}}')"
 if [ -z "$EXPECTED" ]; then
     rm -f "${TMP}/${ASSET}"
     die "SHA256SUMS has no entry for ${ASSET}; download deleted, nothing installed"
 fi
-ACTUAL="$(sha256_of "${TMP}/${ASSET}")"
+ACTUAL="$(sha256_of "${TMP}/${ASSET}" | tr 'A-F' 'a-f')"
 if [ "$ACTUAL" != "$EXPECTED" ]; then
     rm -f "${TMP}/${ASSET}"
     die "checksum mismatch for ${ASSET} (expected ${EXPECTED}, got ${ACTUAL}); download deleted, nothing installed"

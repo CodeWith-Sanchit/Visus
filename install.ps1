@@ -76,9 +76,9 @@ try {
     # --- verify (by file name; a missing entry aborts) ---
     $Expected = $null
     foreach ($Line in Get-Content $SumsPath) {
-        $Parts = $Line.Trim() -split "\s+", 2
-        if ($Parts.Count -eq 2 -and $Parts[1].TrimStart("*") -eq $Asset) {
-            $Expected = $Parts[0].ToLowerInvariant()
+        $Parts = $Line.Trim(" ", "`t", "`r") -split "\s+", 2
+        if ($Parts.Count -eq 2 -and $Parts[1].Trim("`r").TrimStart("*") -ieq $Asset) {
+            $Expected = $Parts[0].Trim("`r").ToLowerInvariant()
             break
         }
     }
@@ -87,7 +87,7 @@ try {
         Fail "SHA256SUMS has no entry for $Asset; download deleted, nothing installed"
     }
     $Actual = (Get-FileHash -Algorithm SHA256 -Path $ArchivePath).Hash.ToLowerInvariant()
-    if ($Actual -ne $Expected) {
+    if ($Actual -ine $Expected) {
         Remove-Item -Force $ArchivePath
         Fail "checksum mismatch for $Asset (expected $Expected, got $Actual); download deleted, nothing installed"
     }

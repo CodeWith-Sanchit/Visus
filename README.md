@@ -64,6 +64,7 @@ curl -fsSL https://github.com/guptasanchit90/visus/releases/latest/download/inst
 - `--no-build` skips the engine build. A build needs a C++ compiler and CMake,
   which the installer does not install (it shows what is missing); Visus stays
   installed and `visus build-engine` can be re-run.
+- `visus build-engine` arrives with #14/#15; until then `--no-build` installs Visus without it.
 - `VISUS_RELEASE_BASE` overrides the download base URL (mirrors, tests).
 - At the end it lists the model files expected under `models/` (see Layout below).
 

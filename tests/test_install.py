@@ -110,6 +110,33 @@ def test_checksum_mismatch_aborts_cleanly():
         assert leftovers(tmp) == [], "partial download left behind"
 
 
+def _rewrite_sums(rel, transform):
+    sums = rel / "SHA256SUMS"
+    sums.write_bytes(transform(sums.read_bytes().decode()).encode())
+
+
+def test_uppercase_hex_checksum_verifies():
+    with tempfile.TemporaryDirectory() as tmp:
+        rel = make_release(tmp)
+        digest, name = (rel / "SHA256SUMS").read_text().split()
+        (rel / "SHA256SUMS").write_text(f"{digest.upper()}  {name}\n")
+        prefix = Path(tmp) / "p"
+        r = run_install(tmp, rel, "--no-build", "--prefix", str(prefix))
+        assert r.returncode == 0, r.stderr
+        assert (prefix / "bin" / "visus").is_file()
+
+
+def test_crlf_checksum_file_verifies():
+    with tempfile.TemporaryDirectory() as tmp:
+        rel = make_release(tmp)
+        _rewrite_sums(rel, lambda t: t.replace("\n", "\r\n"))
+        assert b"\r\n" in (rel / "SHA256SUMS").read_bytes()
+        prefix = Path(tmp) / "p"
+        r = run_install(tmp, rel, "--no-build", "--prefix", str(prefix))
+        assert r.returncode == 0, r.stderr
+        assert (prefix / "bin" / "visus").is_file()
+
+
 def test_missing_checksum_entry_aborts():
     with tempfile.TemporaryDirectory() as tmp:
         rel = make_release(tmp)
@@ -163,6 +190,8 @@ TESTS = [
     test_fresh_install_prints_summary,
     test_upgrade_replaces_exe_and_keeps_user_data,
     test_checksum_mismatch_aborts_cleanly,
+    test_uppercase_hex_checksum_verifies,
+    test_crlf_checksum_file_verifies,
     test_missing_checksum_entry_aborts,
     test_no_build_skips_and_default_runs_build_engine,
     test_build_failure_keeps_install_and_exits_nonzero,
