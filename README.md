@@ -11,7 +11,7 @@ supported"*. Visus runs the same model family via stable-diffusion.cpp
 instead, behind a tiny proxy that keeps the mini at ~15 MB when idle.
 
 **No daemon, no autostart.** Visus runs only while you keep it started
-with `start.sh`; `stop.sh` kills it and frees all memory. A reboot leaves
+with `start.sh` (or `visus.py start`); `stop.sh` kills it and frees all memory. A reboot leaves
 it stopped until you start it again.
 
 ## How it fits together
@@ -29,7 +29,7 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   a time; requesting a different one respawns sd-server with that profile.
 - **`sd-proxy.py`** listens on 3921. On the first request it spawns
   `sd-server` on 127.0.0.1:3922; it stops sd-server after
-  `SD_IDLE_TIMEOUT` (60s, set in `start.sh`) without a request.
+  `SD_IDLE_TIMEOUT` (60s, set in `visus.py`) without a request.
   Idle footprint: proxy only, ~15 MB. While generating: ~6 GB.
 - **Browser UI**: open `http://192.168.1.50:3921/` (served by the proxy from
   `ui.html`) for live status (loaded profile, engine memory, in-flight count;
@@ -60,9 +60,10 @@ models/
 logs/         sd-proxy.log (spawn/stop events), sd-server.log (engine)
 sd-proxy.py   on-demand proxy (source of truth for model paths/flags)
 ui.html       browser UI served by the proxy at / (status + generate)
-start.sh      start the proxy in the background
-stop.sh       stop proxy + sd-server, free memory now
-status.sh     processes, ports, models, recent events (--probe to curl)
+visus.py      cross-platform start|stop|status [--probe] (stdlib only)
+start.sh      wrapper: exec python3 visus.py start
+stop.sh       wrapper: stop proxy + sd-server, free memory now
+status.sh     wrapper: processes, ports, models, recent events (--probe)
 ```
 
 Everything resolves paths relative to its own folder, so this folder can
@@ -82,19 +83,27 @@ Q8_0 quants used throughout (faster per step than Q4 at 512² on the M4).
 ## Operations
 
 ```sh
-./start.sh                      # start proxy in background (nohup)
+./start.sh                      # start proxy in background (detached)
 ./stop.sh                       # stop proxy + sd-server, free memory
 ./status.sh                     # what's running, memory, ports
 ./status.sh --probe             # also curl /v1/models (spawns sd-server)
+
+python3 visus.py start|stop|status [--probe]   # same thing, also on Windows
 
 tail -f logs/sd-proxy.log       # spawn / idle-stop events
 tail -f logs/sd-server.log      # engine, sampling progress
 curl -s http://127.0.0.1:3921/v1/models
 ```
 
-The proxy (via nohup) survives the terminal closing, but not a reboot —
+The proxy (started detached) survives the terminal closing, but not a reboot —
 restart it with `start.sh` when needed. There is deliberately no
 autostart.
+
+The `.sh` scripts are thin wrappers around `visus.py`, which needs only
+Python 3 (no `lsof`, `ps`, `awk`, `nohup`). On Windows run
+`python visus.py start|stop|status` directly. It keeps its pid in
+`logs/visus.pid`, finds leftover listeners on 3921/3922 by port, and on
+Windows stops them with `taskkill /T`.
 
 Before batch generation, unload LLMs sharing the mini's 16 GB unified
 memory (`ollama ps` → `ollama stop <model>`, quit LM Studio jobs) —
@@ -103,7 +112,7 @@ concurrent residents make generation swap and crawl.
 Tuning knobs:
 
 - Idle timeout: `SD_IDLE_TIMEOUT` (seconds; default 60 in both
-  `start.sh` and the proxy itself).
+  `visus.py` and the proxy itself).
 - Steps/CFG/model files: the `PROFILES` dict at the top of `sd-proxy.py`
   (one entry per Bifrost model name; requesting a different model than the
   loaded one stops sd-server and respawns it with that profile).
