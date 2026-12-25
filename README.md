@@ -37,7 +37,8 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   sequentially, each result annotated with start time, duration, steps,
   seed, and peak engine memory. A seed set in a model's Settings gives its
   variations seed, seed+1, and so on.
-- **`sd-server`** is stable-diffusion.cpp (prebuilt macOS arm64, Metal),
+- **`sd-server`** is stable-diffusion.cpp (built from source for your OS and GPU by
+  `python3 installer/build_sd_cpp.py`),
   started with the loaded profile's steps (4 / 8 / 16) and `--cfg-scale 1.0`
   — critical flags: the recipe default is 20 steps × CFG 7, which takes
   ~140s for a 512² image instead of ~16s.
@@ -45,7 +46,7 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
 ## Layout
 
 ```
-bin/          sd-server, sd-cli, libs (stable-diffusion.cpp release)
+bin/          sd-server, sd-cli, libs (built by installer/build_sd_cpp.py)
 models/
 ├── diffusion_models/flux-2-klein-4b-Q8_0.gguf   4.0 GiB (leejet/FLUX.2-klein-4B-GGUF)
 │                  ├─ z_image_turbo-Q8_0.gguf    6.1 GiB (leejet/Z-Image-Turbo-GGUF)
@@ -132,9 +133,10 @@ Tuning knobs:
   `sampling started: steps=` in `logs/sd-server.log`.
 - **Connection refused on 3921** — Visus isn't running: `./start.sh`
   (check `logs/sd-proxy.log` if it exits immediately).
-- **Binary won't run (dyld errors)** — prebuilt needs a recent macOS;
-  build from source: `cmake -B build -DSD_METAL=ON -DCMAKE_BUILD_TYPE=Release`
-  in a stable-diffusion.cpp checkout, copy `build/bin/sd-server` to `bin/`.
+- **Binary won't run (dyld errors)** or missing `bin/sd-server` — rebuild
+  for this machine: `python3 installer/build_sd_cpp.py` (needs git, cmake and
+  a C++ compiler; `--backend metal|cuda|vulkan|cpu` overrides the detected
+  GPU backend).
 - **macOS firewall prompt** for `sd-server` — click Allow (LAN-only is fine;
   sd-server itself should stay bound via the proxy pattern above, never
   exposed beyond the LAN).
