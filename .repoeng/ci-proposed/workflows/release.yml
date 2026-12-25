@@ -32,10 +32,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Unit tests
-        run: |
-          python tests/test_sd_proxy.py
-          python tests/test_install.py
+      - name: Create logs folder
+        run: python -c "import os; os.makedirs('logs', exist_ok=True)"
+      - name: Test sd-proxy
+        run: python tests/test_sd_proxy.py
+      - name: Test installers
+        run: python tests/test_install.py
       - name: Build executable
         run: |
           pip install pyinstaller
