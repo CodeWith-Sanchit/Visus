@@ -560,6 +560,24 @@ function renderStatus(s) {
   els.stProfile.textContent = alive ? s.current_profile : "spawns on first request";
   els.stMemory.textContent = alive && s.child.rss_mb != null ? `${s.child.rss_mb} MB` : "—";
   els.stInflight.textContent = s.in_flight;
+  const removeBgEl = document.getElementById("expRemoveBg");
+  if (removeBgEl) {
+    const bgOk = !(s.features && s.features.remove_bg === false);
+    removeBgEl.disabled = !bgOk;
+    if (!bgOk) removeBgEl.checked = false;
+    const lbl = removeBgEl.closest("label");
+    if (lbl) lbl.title = bgOk ? "" : "Background removal is not available on this system";
+    let hint = document.getElementById("expRemoveBgHint");
+    if (!bgOk && !hint && lbl) {
+      hint = document.createElement("span");
+      hint.id = "expRemoveBgHint";
+      hint.className = "hint";
+      hint.textContent = " (not available on this system)";
+      lbl.appendChild(hint);
+    } else if (bgOk && hint) {
+      hint.remove();
+    }
+  }
   els.stIdle.textContent = `${s.idle_timeout_s}s`;
   if (s.profiles) {
     for (const [name, p] of Object.entries(s.profiles)) {
