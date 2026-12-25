@@ -42,6 +42,31 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   — critical flags: the recipe default is 20 steps × CFG 7, which takes
   ~140s for a 512² image instead of ~16s.
 
+## Install
+
+One command per system installs the `visus` executable from GitHub Releases
+(checked against `SHA256SUMS`) and builds `sd-server` with `visus build-engine`.
+No sudo or admin rights; model weights are not downloaded.
+
+```
+# macOS / Linux
+curl -fsSL https://github.com/guptasanchit90/visus/releases/latest/download/install.sh | sh
+# or, from a checkout:  ./install.sh [--version X] [--no-build] [--prefix DIR]
+
+# Windows (PowerShell)
+.\install.ps1 [-Version X] [-NoBuild] [-Prefix DIR]
+```
+
+- Executable: `~/.local/bin/visus` (Windows: `%LOCALAPPDATA%\Visus\bin\visus.exe`);
+  change with `--prefix`. A PATH hint is printed; rc files and the registry are never edited.
+- Data folder: see `data_dir()` (`VISUS_HOME` overrides). Re-running upgrades the
+  executable and rebuilds the engine; `models/`, `generated/` and `logs/` are never touched.
+- `--no-build` skips the engine build. A build needs a C++ compiler and CMake,
+  which the installer does not install (it shows what is missing); Visus stays
+  installed and `visus build-engine` can be re-run.
+- `VISUS_RELEASE_BASE` overrides the download base URL (mirrors, tests).
+- At the end it lists the model files expected under `models/` (see Layout below).
+
 ## Layout
 
 ```
