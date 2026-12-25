@@ -14,6 +14,47 @@ instead, behind a tiny proxy that keeps the mini at ~15 MB when idle.
 with `start.sh`; `stop.sh` kills it and frees all memory. A reboot leaves
 it stopped until you start it again.
 
+## Install
+
+Download `visus` from the
+[latest release](https://github.com/guptasanchit90/visus/releases/latest):
+`visus-macos-arm64.tar.gz`, `visus-linux-x86_64.tar.gz` or
+`visus-windows-x86_64.zip`, plus `SHA256SUMS`, the installers and the
+licence files. Binaries are unsigned: macOS Gatekeeper and Windows SmartScreen
+may warn on first run. Or use the installer, which downloads the right archive,
+checks it against `SHA256SUMS` and builds `sd-server` with `visus build-engine`.
+No sudo or admin rights; model weights are not downloaded.
+
+```
+# macOS / Linux
+curl -fsSL https://github.com/guptasanchit90/visus/releases/latest/download/install.sh | sh
+# or, from a checkout:  ./install.sh [--version X] [--no-build] [--prefix DIR]
+
+# Windows (PowerShell)
+irm https://github.com/guptasanchit90/visus/releases/latest/download/install.ps1 -OutFile install.ps1
+.\install.ps1 [-Version X] [-NoBuild] [-Prefix DIR]
+```
+
+What is installed where:
+
+- Executable: `~/.local/bin/visus` (Windows: `%LOCALAPPDATA%\Visus\bin\visus.exe`);
+  change with `--prefix`. A PATH hint is printed; rc files and the registry are never edited.
+- Data folder (logs, models, generated images, `sd-server`): macOS
+  `~/Library/Application Support/Visus`, Linux `~/.local/share/visus`,
+  Windows `%LOCALAPPDATA%\Visus`. `VISUS_HOME` overrides it.
+- Re-running the installer upgrades the executable and rebuilds the engine;
+  `models/`, `generated/` and `logs/` are never touched.
+- Engine: `--no-build` skips the build. A build needs a C++ compiler and CMake,
+  which the installer does not install (it shows what is missing); Visus stays
+  installed and `visus build-engine` can be re-run at any time.
+- Models: put the files listed under Layout in `<data folder>/models/`
+  (the installer ends by listing what is missing).
+- `VISUS_RELEASE_BASE` overrides the download base URL (mirrors, tests).
+
+Start it with `visus start`, check it with `visus status`, stop it with
+`visus stop` (see Operations). The `visus` commands arrive with #14/#15;
+until then use the scripts below.
+
 ## How it fits together
 
 ```
@@ -42,33 +83,10 @@ n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :392
   — critical flags: the recipe default is 20 steps × CFG 7, which takes
   ~140s for a 512² image instead of ~16s.
 
-## Install
-
-One command per system installs the `visus` executable from GitHub Releases
-(checked against `SHA256SUMS`) and builds `sd-server` with `visus build-engine`.
-No sudo or admin rights; model weights are not downloaded.
-
-```
-# macOS / Linux
-curl -fsSL https://github.com/guptasanchit90/visus/releases/latest/download/install.sh | sh
-# or, from a checkout:  ./install.sh [--version X] [--no-build] [--prefix DIR]
-
-# Windows (PowerShell)
-.\install.ps1 [-Version X] [-NoBuild] [-Prefix DIR]
-```
-
-- Executable: `~/.local/bin/visus` (Windows: `%LOCALAPPDATA%\Visus\bin\visus.exe`);
-  change with `--prefix`. A PATH hint is printed; rc files and the registry are never edited.
-- Data folder: see `data_dir()` (`VISUS_HOME` overrides). Re-running upgrades the
-  executable and rebuilds the engine; `models/`, `generated/` and `logs/` are never touched.
-- `--no-build` skips the engine build. A build needs a C++ compiler and CMake,
-  which the installer does not install (it shows what is missing); Visus stays
-  installed and `visus build-engine` can be re-run.
-- `visus build-engine` arrives with #14/#15; until then `--no-build` installs Visus without it.
-- `VISUS_RELEASE_BASE` overrides the download base URL (mirrors, tests).
-- At the end it lists the model files expected under `models/` (see Layout below).
-
 ## Layout
+
+Paths below are relative to the data folder (the repository folder when run
+from a checkout without `VISUS_HOME`; see Install for the per-user default).
 
 ```
 bin/          sd-server, sd-cli, libs (stable-diffusion.cpp release)
@@ -86,9 +104,9 @@ models/
 logs/         sd-proxy.log (spawn/stop events), sd-server.log (engine)
 sd-proxy.py   on-demand proxy (source of truth for model paths/flags)
 ui.html       browser UI served by the proxy at / (status + generate)
-start.sh      start the proxy in the background
-stop.sh       stop proxy + sd-server, free memory now
-status.sh     processes, ports, models, recent events (--probe to curl)
+start.sh      start the proxy in the background   (visus start)
+stop.sh       stop proxy + sd-server, free memory now   (visus stop)
+status.sh     processes, ports, models, recent events (--probe to curl)   (visus status)
 ```
 
 Everything resolves paths relative to its own folder, so this folder can
@@ -106,6 +124,18 @@ Measured cold via sd-cli at 512²: Z-Image ≈55s / 7.3 GB peak RSS, FLUX.3
 Q8_0 quants used throughout (faster per step than Q4 at 512² on the M4).
 
 ## Operations
+
+With the installed executable (any system):
+
+```sh
+visus start                     # start proxy in background
+visus stop                      # stop proxy + sd-server, free memory
+visus status                    # what's running, memory, ports
+visus build-engine              # (re)build sd-server into <data folder>/bin
+```
+
+Logs are in `<data folder>/logs/`. From a checkout on the Mac mini the scripts
+do the same:
 
 ```sh
 ./start.sh                      # start proxy in background (nohup)

@@ -15,13 +15,13 @@ def workflow(name):
     for base in (ROOT / ".github" / "workflows",
                  ROOT / ".repoeng" / "ci-proposed" / "workflows"):
         if (base / name).is_file():
-            return (base / name).read_text()
+            return (base / name).read_text(encoding="utf-8")
     raise FileNotFoundError(name)
 
 
 def installer_assets():
-    sh = (ROOT / "install.sh").read_text()
-    ps = (ROOT / "install.ps1").read_text()
+    sh = (ROOT / "install.sh").read_text(encoding="utf-8")
+    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
     oses = set(re.findall(r"^\s*(Darwin|Linux)\)\s*OS=(\w+)", sh, re.M))
     os_names = {o for _, o in oses}
     archs = set(re.findall(r"ARCH=(\w+)", sh))
@@ -88,7 +88,7 @@ class CiWorkflow(unittest.TestCase):
 
 class Readme(unittest.TestCase):
     def test_install_first_and_commands(self):
-        text = (ROOT / "README.md").read_text()
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
         heads = re.findall(r"^## (.+)$", text, re.M)
         self.assertLess(heads.index("Install"), heads.index("How it fits together"))
         self.assertEqual(heads.count("Install"), 1)
