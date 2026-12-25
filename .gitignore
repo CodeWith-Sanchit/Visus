@@ -7,13 +7,17 @@ logs/
 # Persisted generated images and metadata from the UI
 generated/
 
-# Prebuilt stable-diffusion.cpp binaries (141 MB; the .dylib alone
-# exceeds GitHub's 100 MB/file limit) - rebuild per README "Troubleshooting".
+# Locally built stable-diffusion.cpp binaries (the .dylib alone exceeds
+# GitHub's 100 MB/file limit) - build with installer/build_sd_cpp.py.
 # The bin/*.txt license files stay tracked.
 bin/sd-server
 bin/sd-cli
 bin/visus-bg-remove
 bin/*.dylib
+bin/sd-server.exe
+bin/sd-cli.exe
+bin/*.so*
+bin/*.dll
 
 # Python bytecode
 __pycache__/
