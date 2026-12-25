@@ -1,0 +1,81 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: macos-latest
+            os: macos
+            arch: arm64
+            asset: visus-macos-arm64.tar.gz
+          - runner: ubuntu-latest
+            os: linux
+            arch: x86_64
+            asset: visus-linux-x86_64.tar.gz
+          - runner: windows-latest
+            os: windows
+            arch: x86_64
+            asset: visus-windows-x86_64.zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create logs folder
+        run: python -c "import os; os.makedirs('logs', exist_ok=True)"
+      - name: Test sd-proxy
+        run: python tests/test_sd_proxy.py
+      - name: Test installers
+        run: python tests/test_install.py
+      - name: Build executable
+        run: |
+          pip install pyinstaller
+          python packaging/build.py
+      - name: Archive (macOS, Linux)
+        if: matrix.os != 'windows'
+        run: tar -C dist -czf "${{ matrix.asset }}" visus
+      - name: Archive (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/visus.exe -DestinationPath "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Collect release files
+        run: |
+          mkdir release
+          cp artifacts/visus-* release/
+          cp bin/*.txt install.sh install.ps1 release/
+          cd release
+          sha256sum visus-* *.txt install.sh install.ps1 > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag release/*
