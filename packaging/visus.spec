@@ -15,6 +15,10 @@ datas = [
     (_p("sd-proxy.py"), "."),
     (_p("ui.html"), "."),
 ]
+# `visus build-engine` runs this file in-process, so it must be bundled.
+_builder = _p("installer", "build_sd_cpp.py")
+if os.path.isfile(_builder):
+    datas.append((_builder, "installer"))
 datas += [(f, "bin") for f in sorted(glob.glob(_p("bin", "*.txt")))]
 
 # mcp_server is imported dynamically by the /mcp handler, and sd-proxy.py is
