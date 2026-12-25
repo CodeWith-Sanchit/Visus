@@ -30,14 +30,47 @@ from email.policy import default as email_default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SD_BIN = os.path.join(BASE_DIR, "bin", "sd-server")
+
+
+def resolve_sd_bin(env=None, platform=None, base=None):
+    """Locate sd-server: SD_SERVER_PATH, else bin/ or bin/Release/ (.exe on Windows).
+
+    If nothing exists, return the default path so the failure shows at spawn.
+    """
+    env = os.environ if env is None else env
+    platform = sys.platform if platform is None else platform
+    base = BASE_DIR if base is None else base
+    override = env.get("SD_SERVER_PATH")
+    if override:
+        return override
+    name = "sd-server.exe" if platform == "win32" else "sd-server"
+    candidates = [os.path.join(base, "bin", name), os.path.join(base, "bin", "Release", name)]
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return cand
+    return candidates[0]
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _have(path):
+    return bool(path) and os.path.isfile(path)
+
+
+SD_BIN = resolve_sd_bin()
 BG_REMOVE_BIN = os.path.join(BASE_DIR, "bin", "visus-bg-remove")
-FFMPEG_BIN = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-SIPS_BIN = shutil.which("sips") or "/usr/bin/sips"
+FFMPEG_BIN = shutil.which("ffmpeg")
+SIPS_BIN = shutil.which("sips") if sys.platform == "darwin" else None
 HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "generated")
 HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
 HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
-CHILD_PORT = 3922
+PROXY_PORT = _env_int("SD_PORT", 3921)
+CHILD_PORT = _env_int("SD_CHILD_PORT", 3922)
 IDLE_TIMEOUT = int(os.environ.get("SD_IDLE_TIMEOUT", "60"))
 def _model_path(*parts):
     return os.path.join(BASE_DIR, "models", *parts)
@@ -120,17 +153,36 @@ def child_alive():
     return proc is not None and proc.poll() is None
 
 
+def _rss_kb(pid, platform=None):
+    """Resident set size in KB, or None where it cannot be read (e.g. Windows)."""
+    platform = sys.platform if platform is None else platform
+    try:
+        if platform == "darwin":
+            out = subprocess.run(
+                ["ps", "-o", "rss=", "-p", str(pid)],
+                capture_output=True, text=True, timeout=2,
+            )
+            return int(out.stdout.strip())
+        if platform.startswith("linux"):
+            with open(f"/proc/{pid}/status") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        return int(line.split()[1])
+    except Exception:
+        return None
+    return None
+
+
 def child_rss_mb():
     if not child_alive() or not getattr(proc, "pid", None):
         return None
-    try:
-        out = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(proc.pid)],
-            capture_output=True, text=True, timeout=2,
-        )
-        return round(int(out.stdout.strip()) / 1024)
-    except Exception:
-        return None
+    kb = _rss_kb(proc.pid)
+    return None if kb is None else round(kb / 1024)
+
+
+def bg_remove_available():
+    """Background removal needs the macOS-only Swift helper (Apple Vision)."""
+    return sys.platform == "darwin" and _have(BG_REMOVE_BIN)
 
 
 def status_payload():
@@ -146,6 +198,7 @@ def status_payload():
             "pid": getattr(proc, "pid", None) if proc is not None else None,
             "rss_mb": child_rss_mb(),
         },
+        "features": {"remove_bg": bool(bg_remove_available())},
         "profiles": {
             name: {
                 "label": PROFILE_LABELS.get(name, name),
@@ -417,9 +470,47 @@ def prune_history(max_runs=None, max_age_days=None, max_mb=None):
     }
 
 
+def _png_jpeg_dimensions(path):
+    """Read (width, height) from a PNG or JPEG header; (None, None) otherwise."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(24)
+            if head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
+                return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+            if head[:2] == b"\xff\xd8":
+                f.seek(2)
+                while True:
+                    b = f.read(1)
+                    if not b:
+                        return None, None
+                    if b != b"\xff":
+                        continue
+                    marker = f.read(1)
+                    while marker == b"\xff":
+                        marker = f.read(1)
+                    if not marker:
+                        return None, None
+                    mk = marker[0]
+                    if mk == 0x01 or 0xD0 <= mk <= 0xD9 or mk == 0x00:
+                        continue
+                    seg = f.read(2)
+                    if len(seg) < 2:
+                        return None, None
+                    length = int.from_bytes(seg, "big")
+                    if 0xC0 <= mk <= 0xCF and mk not in (0xC4, 0xC8, 0xCC):
+                        data = f.read(5)
+                        if len(data) < 5:
+                            return None, None
+                        return int.from_bytes(data[3:5], "big"), int.from_bytes(data[1:3], "big")
+                    f.seek(length - 2, os.SEEK_CUR)
+    except Exception:
+        pass
+    return None, None
+
+
 def _image_dimensions(path):
-    if not os.path.isfile(SIPS_BIN):
-        return None, None
+    if not _have(SIPS_BIN):
+        return _png_jpeg_dimensions(path)
     try:
         out = subprocess.run(
             [SIPS_BIN, "-g", "pixelWidth", "-g", "pixelHeight", path],
@@ -467,8 +558,8 @@ def postprocess_image(img_bytes, opts):
             f.write(img_bytes)
 
         if remove_bg:
-            if not os.path.isfile(BG_REMOVE_BIN):
-                raise RuntimeError("background removal helper (bin/visus-bg-remove) not built")
+            if not bg_remove_available():
+                raise RuntimeError("background removal is not available on this platform")
             nobg_path = os.path.join(tmp, "nobg.png")
             res = subprocess.run([BG_REMOVE_BIN, cur_path, nobg_path], capture_output=True, text=True, timeout=30)
             if res.returncode != 0 or not os.path.isfile(nobg_path):
@@ -478,7 +569,7 @@ def postprocess_image(img_bytes, opts):
         ext = "jpg" if fmt == "jpeg" else fmt
         out_path = os.path.join(tmp, f"output.{ext}")
 
-        if os.path.isfile(FFMPEG_BIN):
+        if _have(FFMPEG_BIN):
             vf = []
             if target_w > 0 and target_h > 0:
                 if fit == "cover":
@@ -513,7 +604,7 @@ def postprocess_image(img_bytes, opts):
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if res.returncode != 0 or not os.path.isfile(out_path):
                 raise RuntimeError((res.stderr or "ffmpeg export failed").strip())
-        elif os.path.isfile(SIPS_BIN) and fmt in ("png", "jpeg"):
+        elif _have(SIPS_BIN) and fmt in ("png", "jpeg"):
             cmd = [SIPS_BIN, "-s", "format", fmt]
             if fmt == "jpeg":
                 cmd += ["-s", "formatOptions", str(quality)]
@@ -681,6 +772,7 @@ def ensure_child(model=None):
 
 
 def stop_child():
+    # Portable on Windows too: only Popen.terminate()/kill()/wait() are used.
     global proc, current_profile
     with lock:
         if child_alive():
@@ -930,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
                     sys.path.insert(0, BASE_DIR)
                 import mcp_server
                 msg = json.loads(body)
-                resp = mcp_server.handle_mcp_rpc(msg, base_url="http://127.0.0.1:3921")
+                resp = mcp_server.handle_mcp_rpc(msg, base_url=f"http://127.0.0.1:{PROXY_PORT}")
                 if resp is None:
                     self.send_response(202)
                     self.send_header("Content-Length", "0")
@@ -1004,5 +1096,5 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _handle_term)
     signal.signal(signal.SIGINT, _handle_term)
     threading.Thread(target=reaper, daemon=True).start()
-    log(f"sd-proxy listening on 3921, idle timeout {IDLE_TIMEOUT}s")
-    ThreadingHTTPServer(("0.0.0.0", 3921), Handler).serve_forever()
+    log(f"sd-proxy listening on {PROXY_PORT}, idle timeout {IDLE_TIMEOUT}s")
+    ThreadingHTTPServer(("0.0.0.0", PROXY_PORT), Handler).serve_forever()

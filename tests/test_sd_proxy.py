@@ -577,6 +577,126 @@ def test_history_prune_and_export_pack():
             assert {"og-1200x630.webp", "thumb-512.webp", "manifest.json"}.issubset(names)
 
 
+def test_resolve_sd_bin():
+    with tempfile.TemporaryDirectory() as base:
+        bindir = os.path.join(base, "bin")
+        rel = os.path.join(bindir, "Release")
+        os.makedirs(rel)
+        # nothing exists: default path (posix and windows)
+        assert m.resolve_sd_bin({}, "linux", base) == os.path.join(bindir, "sd-server")
+        assert m.resolve_sd_bin({}, "win32", base) == os.path.join(bindir, "sd-server.exe")
+        # bin/Release is checked
+        Path(rel, "sd-server.exe").write_text("x")
+        assert m.resolve_sd_bin({}, "win32", base) == os.path.join(rel, "sd-server.exe")
+        # .exe only on win32
+        assert m.resolve_sd_bin({}, "linux", base) == os.path.join(bindir, "sd-server")
+        # bin/ wins over bin/Release
+        Path(bindir, "sd-server.exe").write_text("x")
+        assert m.resolve_sd_bin({}, "win32", base) == os.path.join(bindir, "sd-server.exe")
+        Path(bindir, "sd-server").write_text("x")
+        assert m.resolve_sd_bin({}, "darwin", base) == os.path.join(bindir, "sd-server")
+        # override wins, even if missing
+        assert m.resolve_sd_bin({"SD_SERVER_PATH": "/x/custom"}, "linux", base) == "/x/custom"
+
+
+def _png_bytes(w, h):
+    import struct
+    import zlib
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + b"\x00\x00\x00" * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _jpeg_bytes(w, h):
+    import struct
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00"
+    return b"\xff\xd8" + app0 + sof + b"\xff\xd9"
+
+
+def test_image_dimensions_without_sips():
+    orig = m.SIPS_BIN
+    m.SIPS_BIN = None
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = os.path.join(tmp, "a.png")
+            Path(p).write_bytes(_png_bytes(7, 5))
+            assert m._image_dimensions(p) == (7, 5)
+            j = os.path.join(tmp, "a.jpg")
+            Path(j).write_bytes(_jpeg_bytes(300, 200))
+            assert m._image_dimensions(j) == (300, 200)
+            junk = os.path.join(tmp, "a.bin")
+            Path(junk).write_bytes(b"not an image")
+            assert m._image_dimensions(junk) == (None, None)
+            assert m._image_dimensions(os.path.join(tmp, "missing")) == (None, None)
+    finally:
+        m.SIPS_BIN = orig
+
+
+def test_rss_kb_linux_and_windows():
+    import unittest.mock as mock
+    status = "Name:\tsd-server\nVmPeak:\t 9000 kB\nVmRSS:\t 2048 kB\nThreads:\t1\n"
+    real_open = open
+
+    def fake_open(path, *a, **k):
+        if str(path) == "/proc/4242/status":
+            return io.StringIO(status)
+        return real_open(path, *a, **k)
+
+    with mock.patch("builtins.open", fake_open):
+        assert m._rss_kb(4242, "linux") == 2048
+    assert m._rss_kb(4242, "win32") is None
+    assert m._rss_kb(999999999, "linux") is None
+
+
+def test_status_features_and_bg_removal_unavailable():
+    _reset()
+    orig = m.bg_remove_available
+    try:
+        for val in (False, True):
+            m.bg_remove_available = lambda v=val: v
+            assert m.status_payload()["features"] == {"remove_bg": val}
+        m.bg_remove_available = lambda: False
+        try:
+            m.postprocess_image(_png_bytes(2, 2), {"remove_bg": True})
+            raise AssertionError("expected RuntimeError")
+        except RuntimeError as e:
+            assert "not available on this platform" in str(e)
+        body = json.dumps({"b64_json": __import__("base64").b64encode(_png_bytes(2, 2)).decode()}).encode()
+        h = _handler("/api/remove-bg")
+        h.command = "POST"
+        h.headers = {"Content-Length": str(len(body)), "Content-Type": "application/json"}
+        h.rfile = io.BytesIO(body)
+        h.do_POST()
+        raw = h.wfile.getvalue()
+        assert b"400" in raw.split(b"\r\n", 1)[0]
+        assert b"not available on this platform" in raw
+        assert b"Traceback" not in raw
+    finally:
+        m.bg_remove_available = orig
+
+
+def test_env_int_ports():
+    saved = {k: os.environ.pop(k, None) for k in ("SD_PORT", "SD_CHILD_PORT")}
+    try:
+        assert m._env_int("SD_PORT", 3921) == 3921
+        assert m._env_int("SD_CHILD_PORT", 3922) == 3922
+        os.environ["SD_PORT"] = "4000"
+        os.environ["SD_CHILD_PORT"] = "4001"
+        assert m._env_int("SD_PORT", 3921) == 4000
+        assert m._env_int("SD_CHILD_PORT", 3922) == 4001
+        os.environ["SD_PORT"] = "bogus"
+        assert m._env_int("SD_PORT", 3921) == 3921
+    finally:
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 def test_ui_match_reference_size():
     """matchReferenceSize() in ui.html (run with node; skipped if node is missing)."""
     import re
@@ -619,6 +739,11 @@ if __name__ == "__main__":
         test_mcp_initialize_list_and_call,
         test_unload_endpoint_frees_child_and_respects_inflight,
         test_history_prune_and_export_pack,
+        test_resolve_sd_bin,
+        test_image_dimensions_without_sips,
+        test_rss_kb_linux_and_windows,
+        test_status_features_and_bg_removal_unavailable,
+        test_env_int_ports,
         test_ui_match_reference_size,
     ):
         test()
