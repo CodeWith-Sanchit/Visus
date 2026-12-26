@@ -67,6 +67,7 @@ BG_REMOVE_BIN = os.path.join(BASE_DIR, "bin", "visus-bg-remove")
 FFMPEG_BIN = shutil.which("ffmpeg")
 SIPS_BIN = shutil.which("sips") if sys.platform == "darwin" else None
 HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "generated")
+PRESETS_FILE = os.environ.get("SD_PRESETS_FILE") or os.path.join(BASE_DIR, "presets.json")
 HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
 HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
 PROXY_PORT = _env_int("SD_PORT", 3921)
@@ -120,6 +121,26 @@ PROFILE_LABELS = {
     "sd-cpp-local": "FLUX.2 Klein 4B",
     "sd-zimage": "Z-Image Turbo",
     "sd-flux3": "FLUX.3 Image Klein",
+}
+PROFILE_META = {
+    "sd-cpp-local": {
+        "license": "Apache-2.0",
+        "note": "Fastest (~16s warm at 512²)",
+        "supports_edit": True,
+        "repo": "leejet/FLUX.2-klein-4B-GGUF",
+    },
+    "sd-zimage": {
+        "license": "Apache-2.0",
+        "note": "Text rendering & photorealism",
+        "supports_edit": False,
+        "repo": "leejet/Z-Image-Turbo-GGUF",
+    },
+    "sd-flux3": {
+        "license": "FLUX Kommunity",
+        "note": "Highest quality (non-commercial license)",
+        "supports_edit": True,
+        "repo": "leejet/flux-3-image-klein-GGUF",
+    },
 }
 ALIASES = {
     "z-image-turbo": "sd-zimage",
@@ -186,7 +207,109 @@ def bg_remove_available():
     return sys.platform == "darwin" and _have(BG_REMOVE_BIN)
 
 
+def _profile_files_info(cmd):
+    files = []
+    for flag, role in (("--diffusion-model", "diffusion"), ("--llm", "text_encoder"), ("--vae", "vae")):
+        if flag not in cmd:
+            continue
+        idx = cmd.index(flag) + 1
+        if idx >= len(cmd):
+            continue
+        full = cmd[idx]
+        exists = os.path.isfile(full)
+        size_mb = round(os.path.getsize(full) / (1024 * 1024), 1) if exists else None
+        try:
+            rel = os.path.relpath(full, BASE_DIR)
+        except ValueError:
+            rel = os.path.basename(full)
+        files.append({
+            "role": role,
+            "name": os.path.basename(full),
+            "path": rel,
+            "exists": exists,
+            "size_mb": size_mb,
+        })
+    return files
+
+
+def _presets_path():
+    return PRESETS_FILE
+
+
+def load_presets():
+    path = _presets_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _write_presets(items):
+    path = _presets_path()
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+    os.replace(tmp, path)
+
+
+def save_preset(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("preset payload must be an object")
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("preset name is required")
+    if len(name) > 80:
+        name = name[:80]
+    models = [str(m) for m in (payload.get("models") or []) if m in PROFILES]
+    item = {
+        "id": str(payload.get("id") or "") if _SAFE_ID_RE.match(str(payload.get("id") or "")) else uuid.uuid4().hex[:12],
+        "name": name,
+        "prompt": str(payload.get("prompt") or ""),
+        "models": models,
+        "size": str(payload.get("size") or "512x512"),
+        "variations": int(payload.get("variations") or 1),
+        "overrides": payload.get("overrides") if isinstance(payload.get("overrides"), dict) else {},
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    items = [p for p in load_presets() if p.get("id") != item["id"]]
+    items.insert(0, item)
+    _write_presets(items)
+    return item
+
+
+def delete_preset(preset_id):
+    if not _SAFE_ID_RE.match(preset_id or ""):
+        return False
+    items = load_presets()
+    kept = [p for p in items if p.get("id") != preset_id]
+    if len(kept) == len(items):
+        return False
+    _write_presets(kept)
+    return True
+
+
 def status_payload():
+    profiles_out = {}
+    for name, cmd in PROFILES.items():
+        files = _profile_files_info(cmd)
+        meta = PROFILE_META.get(name, {})
+        total_mb = round(sum(f["size_mb"] for f in files if f["size_mb"] is not None), 1)
+        profiles_out[name] = {
+            "label": PROFILE_LABELS.get(name, name),
+            "steps": int(cmd[cmd.index("--steps") + 1]),
+            "model": os.path.basename(cmd[cmd.index("--diffusion-model") + 1]),
+            "available": bool(files) and all(f["exists"] for f in files),
+            "total_mb": total_mb,
+            "license": meta.get("license", ""),
+            "note": meta.get("note", ""),
+            "supports_edit": bool(meta.get("supports_edit", True)),
+            "repo": meta.get("repo", ""),
+            "files": files,
+        }
     return {
         "proxy_pid": os.getpid(),
         "uptime_s": int(time.time() - STARTED_AT),
@@ -200,14 +323,7 @@ def status_payload():
             "rss_mb": child_rss_mb(),
         },
         "features": {"remove_bg": bool(bg_remove_available())},
-        "profiles": {
-            name: {
-                "label": PROFILE_LABELS.get(name, name),
-                "steps": int(cmd[cmd.index("--steps") + 1]),
-                "model": os.path.basename(cmd[cmd.index("--diffusion-model") + 1]),
-            }
-            for name, cmd in PROFILES.items()
-        },
+        "profiles": profiles_out,
     }
 
 
@@ -887,8 +1003,18 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send_json(500, b'{"error":{"message":"ui.html missing"}}')
             return
+        if path in ("/logo.jpg", "/favicon.ico"):
+            try:
+                with open(os.path.join(BASE_DIR, "logo.jpg"), "rb") as f:
+                    self._send(f.read(), "image/jpeg")
+            except OSError:
+                self._send_json(404, b'{"error":{"message":"logo.jpg missing"}}')
+            return
         if path == "/api/status":
             self._send_json(200, json.dumps(status_payload()).encode())
+            return
+        if path == "/api/presets":
+            self._send_json(200, json.dumps({"items": load_presets()}).encode())
             return
         if path == "/api/history":
             self._send_json(200, json.dumps({"items": list_history()}).encode())
@@ -915,6 +1041,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/presets":
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            try:
+                payload = json.loads(body) if body else {}
+                item = save_preset(payload)
+                self._send_json(201, json.dumps(item).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
         if path == "/api/history":
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
@@ -1073,6 +1209,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             cleared = clear_history()
             self._send_json(200, json.dumps({"cleared": cleared}).encode())
+            return
+        if path.startswith("/api/presets/"):
+            preset_id = path[len("/api/presets/"):]
+            if delete_preset(preset_id):
+                self._send_json(200, json.dumps({"deleted": preset_id}).encode())
+            else:
+                self._send_json(404, b'{"error":{"message":"preset not found"}}')
             return
         if path.startswith("/api/history/"):
             item_id = path[len("/api/history/"):]

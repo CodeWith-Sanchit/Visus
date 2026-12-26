@@ -1,377 +1,914 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Visus — Image Console</title>
+<title>Visus — Imagine freely</title>
+<link rel="icon" type="image/jpeg" href="/logo.jpg">
 <style>
-  :root {
-    --paper: #f4f0e8;
+  :root,
+  [data-theme="paper"] {
+    --bg: #f4f0e8;
+    --surface: #fbf8f2;
+    --surface-2: #efe9dc;
     --ink: #211d18;
-    --ink-soft: #5c554b;
-    --line: #ddd3c2;
+    --muted: #5c554b;
+    --border: #ddd3c2;
     --accent: #bc5320;
+    --accent-hover: #a54719;
     --accent-ink: #fff7ef;
-    --panel: #fbf8f2;
+    --accent-soft: rgba(188, 83, 32, 0.11);
+    --accent-border: rgba(188, 83, 32, 0.32);
     --ok: #3d7a3a;
-    --idle: #9a8f7d;
+    --ok-soft: rgba(61, 122, 58, 0.12);
+    --warn: #9a6700;
+    --warn-soft: rgba(154, 103, 0, 0.12);
     --err: #a83224;
+    --err-soft: rgba(168, 50, 36, 0.10);
+    --idle: #9a8f7d;
+    --thumb-bg: #e9e1d2;
+    --code-bg: #211d18;
+    --code-ink: #f4f0e8;
+    --shadow: 0 1px 2px rgba(33, 29, 24, 0.05);
   }
+  [data-theme="dark"] {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #1c222b;
+    --ink: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --accent: #58a6ff;
+    --accent-hover: #79c0ff;
+    --accent-ink: #0d1117;
+    --accent-soft: rgba(88, 166, 255, 0.12);
+    --accent-border: rgba(88, 166, 255, 0.30);
+    --ok: #3fb950;
+    --ok-soft: rgba(63, 185, 80, 0.14);
+    --warn: #d29922;
+    --warn-soft: rgba(210, 153, 34, 0.14);
+    --err: #f85149;
+    --err-soft: rgba(248, 81, 73, 0.14);
+    --idle: #6e7681;
+    --thumb-bg: #0d1117;
+    --code-bg: #010409;
+    --code-ink: #e6edf3;
+    --shadow: none;
+  }
+
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
-    margin: 0 auto;
-    max-width: 1080px;
-    padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 40px) 64px;
-    background: var(--paper);
+    margin: 0;
+    background: var(--bg);
     color: var(--ink);
-    font-family: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
+    font-family: "Avenir Next", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
     line-height: 1.45;
   }
-  .eyebrow {
-    font-size: 12px; letter-spacing: .22em; text-transform: uppercase;
-    color: var(--accent); font-weight: 700; margin: 0 0 6px;
+  .app {
+    max-width: 1440px;
+    height: 100dvh;
+    margin: 0 auto;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
-  h1 {
-    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
-    font-size: clamp(30px, 5vw, 44px); line-height: 1.05; margin: 0 0 8px; font-weight: 600;
+
+  /* Header */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    flex-wrap: wrap;
+    flex-shrink: 0;
   }
-  .lede { color: var(--ink-soft); max-width: 62ch; margin: 0 0 28px; }
-  h2 {
-    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
-    font-size: 22px; margin: 40px 0 12px; font-weight: 600;
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .app-logo {
+    width: 32px; height: 32px; border-radius: 6px;
+    object-fit: cover; display: block; flex-shrink: 0;
   }
-  .readout {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    border-top: 2px solid var(--ink); border-bottom: 1px solid var(--line);
-    background: var(--panel);
+  .brand-title {
+    margin: 0; font-size: 19px; font-weight: 600; line-height: 1.1;
+    letter-spacing: -0.01em;
   }
-  .readout .cell { padding: 12px 16px 14px; border-right: 1px solid var(--line); }
-  .readout .cell:last-child { border-right: 0; }
-  .readout dt { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 4px; }
-  .readout dd { margin: 0; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .readout .sub { display: block; font-size: 12px; font-weight: 400; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--idle); margin-right: 7px; vertical-align: 1px; }
+  .brand-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .status-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--bg);
+    font-size: 11.5px; font-variant-numeric: tabular-nums;
+    color: var(--muted); white-space: nowrap;
+  }
+  .pill strong { color: var(--ink); font-weight: 600; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
   .dot.on { background: var(--ok); }
-  form { margin-top: 8px; }
-  .field { display: block; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--ink-soft); margin: 22px 0 8px; font-weight: 700; }
-  textarea, select, input[type="number"], input[type="text"] {
-    width: 100%; font: inherit; color: var(--ink);
-    background: var(--panel); border: 1px solid var(--line); padding: 12px 14px;
+
+  .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+  /* Buttons & Inputs */
+  button, .btn {
+    font: inherit; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; border-radius: 6px; border: 1px solid transparent;
+    padding: 6px 11px; line-height: 1.25;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    text-decoration: none; white-space: nowrap;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
-  textarea:focus, select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-  legend.field { padding: 0; float: left; width: 100%; }
-  legend.field + * { clear: both; }
-  .model-block { border-bottom: 1px solid var(--line); }
-  .model-row {
-    display: flex; gap: 12px; align-items: baseline; padding: 10px 2px;
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px;
+  }
+  .btn-primary {
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn-ghost {
+    background: transparent; color: var(--muted); border-color: var(--border);
+  }
+  .btn-ghost:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); }
+  .btn-danger {
+    background: transparent; color: var(--err); border-color: rgba(168, 50, 36, 0.35);
+  }
+  .btn-danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
+  .btn-sm { padding: 4px 8px; font-size: 11.5px; }
+  .btn-icon { padding: 3px 6px; font-size: 12px; min-width: 24px; }
+  .btn-lg { padding: 9px 18px; font-size: 13.5px; }
+  [hidden] { display: none !important; }
+
+  textarea, select, input[type="number"], input[type="text"], input[type="search"] {
+    width: 100%; font: inherit; font-size: 13px; color: var(--ink);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 10px;
+  }
+  textarea { resize: vertical; line-height: 1.45; }
+
+  /* 3-column Studio Grid */
+  .studio {
+    flex: 1 1 0;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr) 360px;
+    gap: 10px;
+  }
+  .col {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .panel.grow { flex: 1 1 0; }
+  .panel.collapsed { flex: 0 0 auto; }
+  .panel.collapsed > .panel-body { display: none; }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .panel.collapsed .panel-head { border-bottom: 0; }
+  .panel-title {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer;
+  }
+  .count-badge {
+    font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+    font-variant-numeric: tabular-nums;
+  }
+  .count-badge.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(63, 185, 80, 0.35); }
+  .count-badge.warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(210, 153, 34, 0.35); }
+  .panel-body {
+    padding: 10px 11px;
+    overflow-y: auto;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  /* Left sidebar items */
+  .sidebar-list { display: flex; flex-direction: column; gap: 6px; }
+  .preset-item {
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px;
+    background: var(--bg); display: flex; flex-direction: column; gap: 4px;
     cursor: pointer;
   }
-  .model-row input { accent-color: var(--accent); width: 17px; height: 17px; transform: translateY(2px); }
-  .model-name { font-weight: 700; }
-  .model-note { color: var(--ink-soft); font-size: 14px; }
-  details.model-settings { padding: 0 0 10px 29px; }
+  .preset-item:hover { border-color: var(--accent-border); background: var(--surface-2); }
+  .preset-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .preset-name { font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty-mini {
+    font-size: 12px; color: var(--muted); text-align: center;
+    padding: 14px 8px; border: 1px dashed var(--border); border-radius: 6px;
+  }
+
+  /* Center workspace tabs */
+  .tabs {
+    display: flex; align-items: center; gap: 2px;
+    padding: 6px 10px 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    border: 1px solid transparent; border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+    background: transparent; color: var(--muted);
+    padding: 7px 13px; font-size: 12.5px; font-weight: 600;
+    position: relative; top: 1px;
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn.active {
+    background: var(--bg); color: var(--accent);
+    border-color: var(--border); border-bottom: 1px solid var(--bg);
+  }
+  .workspace-body {
+    flex: 1 1 0; min-height: 0; overflow-y: auto;
+    padding: 12px 14px; background: var(--surface);
+  }
+
+  .field-label {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700; margin: 14px 0 6px;
+  }
+  .field-label:first-child { margin-top: 0; }
+
+  /* Wrapping Prompt Builder Toolbar (avoids Sonus horizontal scrollbar) */
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+    margin-bottom: 7px;
+  }
+  .toolbar select {
+    width: auto; max-width: 175px; padding: 4px 8px; font-size: 11.5px;
+    background: var(--bg);
+  }
+  .toolbar select.tmpl-select {
+    border-color: var(--accent-border); color: var(--accent); font-weight: 600;
+  }
+  .chip-group { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+  /* Model rows */
+  .model-list {
+    border: 1px solid var(--border); border-radius: 7px; overflow: hidden;
+    background: var(--bg);
+  }
+  .model-block { border-bottom: 1px solid var(--border); }
+  .model-block:last-child { border-bottom: 0; }
+  .model-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 10px; cursor: pointer;
+  }
+  .model-row:hover { background: var(--surface-2); }
+  .model-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .model-row input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+  .model-name { font-weight: 700; font-size: 13px; }
+  .model-note { color: var(--muted); font-size: 11.5px; }
+  .tag {
+    display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border);
+    color: var(--muted); background: var(--surface);
+  }
+  .tag.ok { color: var(--ok); border-color: rgba(63, 185, 80, 0.35); background: var(--ok-soft); }
+  .tag.miss { color: var(--err); border-color: rgba(248, 81, 73, 0.35); background: var(--err-soft); }
+  .tag.warn { color: var(--warn); border-color: rgba(210, 153, 34, 0.35); background: var(--warn-soft); }
+  .model-block.unavailable .model-row { opacity: 0.78; }
+
+  details.model-settings { padding: 0 10px 8px 33px; }
   details.model-settings summary {
-    cursor: pointer; font-size: 12px; letter-spacing: .12em; text-transform: uppercase;
-    color: var(--ink-soft); font-weight: 700; user-select: none; display: inline-block;
+    cursor: pointer; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700; user-select: none; display: inline-block;
   }
   details.model-settings[open] summary { color: var(--accent); }
   .settings-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 10px 14px; margin-top: 10px; padding: 12px 14px;
-    border: 1px solid var(--line); background: var(--panel);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 8px 10px; margin-top: 8px; padding: 10px;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
   }
-  .settings-grid .field { margin: 0 0 5px; }
+  .settings-grid .field-label { margin: 0 0 4px; font-size: 10.5px; }
   .settings-grid .span-all { grid-column: 1 / -1; }
-  .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin-top: 24px; }
-  .row .grow { flex: 1 1 200px; }
-  .row .grow select { width: 100%; }
-  button {
-    font: inherit; font-weight: 700; cursor: pointer;
-    background: var(--accent); color: var(--accent-ink); border: 0;
-    padding: 13px 26px; letter-spacing: .02em;
+
+  /* Reference Image Box */
+  .ref-box {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px;
+    padding: 10px 12px; border: 1px dashed var(--border); border-radius: 7px;
+    background: var(--bg);
   }
-  button:disabled { opacity: .45; cursor: wait; }
-  button:not(:disabled):hover { filter: brightness(1.07); }
-  .status { font-weight: 600; color: var(--ink-soft); }
-  .status[data-state="running"] { color: var(--accent); }
-  .status[data-state="error"] { color: var(--err); }
-  #progress { margin: 12px 0 0; min-height: 2.9em; }
-  .empty {
-    border: 1px dashed var(--line); color: var(--ink-soft);
-    padding: 28px 22px; background: var(--panel); max-width: 62ch;
+  .ref-box.dragover { border-color: var(--accent); background: var(--accent-soft); }
+  .ref-preview {
+    width: 60px; height: 60px; object-fit: cover; border-radius: 5px;
+    border: 1px solid var(--border); background: var(--thumb-bg); cursor: zoom-in;
   }
-  .results-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 40px 0 12px; }
-  .results-head h2 { margin: 0; }
-  .results-head .head-actions { display: flex; gap: 8px; }
-  .btn-ghost {
-    background: transparent; color: var(--ink-soft); border: 1px solid var(--line);
-    padding: 6px 12px; font-size: 13px; font-weight: 600;
+  .ref-controls { flex: 1 1 200px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .ref-controls select { width: auto; }
+  .ref-strength { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .ref-strength input[type="range"] { width: 110px; accent-color: var(--accent); }
+  .ref-strength output { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 30px; }
+
+  /* Form submit row */
+  .action-row {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: end;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
   }
-  .btn-ghost[hidden] { display: none; }
-  .btn-ghost:hover:not(:disabled) { color: var(--err); border-color: var(--err); filter: none; }
-  .grid { display: flex; flex-direction: column; gap: 16px; }
-  .run-card { border: 1px solid var(--line); background: var(--panel); }
+  .action-row .grow { flex: 1 1 180px; }
+  .custom-size { display: flex; gap: 8px; align-items: end; }
+  .custom-size input { width: 84px; }
+  .action-row .field-label, .custom-size .field-label { margin: 0 0 4px; }
+  .status-line { font-size: 12.5px; font-weight: 600; color: var(--muted); margin: 8px 0 0; min-height: 1.4em; }
+  .status-line[data-state="running"] { color: var(--accent); }
+  .status-line[data-state="error"] { color: var(--err); }
+
+  /* Standalone Post-Process Tab */
+  .pp-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; }
+  @media (max-width: 1180px) { .pp-grid { grid-template-columns: 1fr; } }
+  .pp-preview-wrap {
+    border: 1px solid var(--border); border-radius: 7px; min-height: 260px; max-height: 420px;
+    display: grid; place-items: center; overflow: hidden; padding: 12px;
+    background-color: #e6e2da;
+    background-image: linear-gradient(45deg, #d7d2c9 25%, transparent 25%), linear-gradient(-45deg, #d7d2c9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d7d2c9 75%), linear-gradient(-45deg, transparent 75%, #d7d2c9 75%);
+    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
+  [data-theme="dark"] .pp-preview-wrap {
+    background-color: #1c2128;
+    background-image: linear-gradient(45deg, #272e37 25%, transparent 25%), linear-gradient(-45deg, #272e37 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #272e37 75%), linear-gradient(-45deg, transparent 75%, #272e37 75%);
+  }
+  .pp-preview-wrap img { max-width: 100%; max-height: 390px; object-fit: contain; display: block; }
+  .exp-form { display: flex; flex-direction: column; gap: 8px; }
+  .exp-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .exp-checks { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; margin: 4px 0; }
+  .exp-checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .exp-checks input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
+
+  /* Right Outputs Panel & Filter Bar */
+  .filter-bar {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 11px; border-bottom: 1px solid var(--border);
+    background: var(--bg); flex-shrink: 0;
+  }
+  .filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .filter-row-3 { display: grid; grid-template-columns: 1fr auto; gap: 5px; }
+  .filter-bar input, .filter-bar select { padding: 4px 7px; font-size: 11.5px; background: var(--surface); }
+
+  .outputs-list { display: flex; flex-direction: column; gap: 8px; }
+  .run-card {
+    border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
+    overflow: hidden;
+  }
   .run-summary {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
-    padding: 12px 16px; cursor: pointer; user-select: none;
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 10px; cursor: pointer; user-select: none;
   }
-  .run-summary:hover { background: rgba(0, 0, 0, .02); }
+  .run-summary:hover { background: var(--surface-2); }
+  .run-summary-top { display: flex; align-items: flex-start; gap: 8px; }
+  .run-thumbs { display: flex; flex-wrap: wrap; gap: 4px; flex-shrink: 0; }
   .run-card.open .run-thumbs { display: none; }
-  .run-thumbs { display: flex; gap: 8px; flex-shrink: 0; }
-  .run-thumb {
-    width: 104px; height: 104px; background: #e9e1d2; border: 1px solid var(--line);
-    object-fit: cover; display: block;
-  }
   .run-thumb-wrap { position: relative; flex-shrink: 0; }
-  .run-thumb-badge {
-    position: absolute; top: 4px; left: 4px; background: rgba(33, 29, 24, .82);
-    color: var(--paper); font-size: 10px; font-weight: 700; letter-spacing: .08em;
-    text-transform: uppercase; padding: 2px 5px;
+  .run-thumb {
+    width: 48px; height: 48px; border-radius: 4px; object-fit: cover;
+    border: 1px solid var(--border); background: var(--thumb-bg); display: block;
   }
-  .run-info { flex: 1 1 200px; min-width: 0; }
+  .run-thumb-badge {
+    position: absolute; top: 2px; left: 2px; background: rgba(13, 17, 23, 0.82);
+    color: #fff; font-size: 8.5px; font-weight: 700; padding: 1px 3px; border-radius: 3px;
+    text-transform: uppercase;
+  }
+  .run-info { flex: 1 1 0; min-width: 0; }
   .run-prompt {
-    margin: 0 0 4px; font-size: 13px; font-weight: 500; color: var(--ink-soft);
+    margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--ink);
     word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden;
   }
-  .run-card.open .run-prompt { -webkit-line-clamp: unset; color: var(--ink); font-weight: 600; font-size: 14px; }
-  .run-meta { margin: 0; font-size: 12px; color: var(--ink-soft); }
-  .ref-box {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
-    padding: 12px 14px; border: 1px dashed var(--line); background: var(--panel);
-  }
-  .ref-box.dragover { border-color: var(--accent); background: #f6ede2; }
-  .ref-preview {
-    width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line);
-    background: #e9e1d2; display: block; cursor: zoom-in;
-  }
-  .ref-preview[hidden] { display: none; }
-  .ref-controls { flex: 1 1 220px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-  .ref-strength { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-soft); }
-  .ref-strength[hidden] { display: none; }
-  .ref-strength input[type="range"] { width: 120px; accent-color: var(--accent); }
-  .ref-strength output { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 32px; }
-  .run-controls { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-  .run-toggle { font-size: 13px; font-weight: 600; color: var(--accent); }
+  .run-card.open .run-prompt { -webkit-line-clamp: unset; }
+  .run-meta { margin: 0; font-size: 10.5px; color: var(--muted); }
+  .run-controls { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .run-toggle { font-size: 11px; font-weight: 700; color: var(--accent); }
   .run-columns {
-    display: none; padding: 0 16px 16px; border-top: 1px solid var(--line);
-    padding-top: 16px; gap: 16px;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    display: none; flex-direction: column; gap: 8px;
+    padding: 8px 10px 10px; border-top: 1px solid var(--border);
+    background: var(--surface);
   }
-  .run-card.open .run-columns { display: grid; }
-  .run-columns.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .run-columns.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  @media (max-width: 900px) { .run-columns.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 780px) { .run-columns.cols-3, .run-columns.cols-4 { grid-template-columns: 1fr; } }
-  .card { border: 1px solid var(--line); background: var(--paper); display: flex; flex-direction: column; }
+  .run-card.open .run-columns { display: flex; }
+
+  .card {
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+    overflow: hidden; display: flex; flex-direction: column;
+  }
   .card.ref-card .card-title { color: var(--accent); }
-  .card-title { margin: 0; padding: 10px 14px; font-weight: 700; font-size: 15px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  .card figure { margin: 0; aspect-ratio: 1; background: #e9e1d2; }
-  .card img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
-  .card-actions {
-    margin-top: auto; padding: 0 12px 12px; display: flex; flex-wrap: wrap; gap: 6px;
+  .card-title {
+    margin: 0; padding: 6px 9px; font-weight: 700; font-size: 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
-  .card-actions .btn-ghost { padding: 4px 9px; font-size: 12px; }
-  .custom-size { display: flex; gap: 10px; align-items: end; }
-  .row .field, .custom-size .field { margin: 0 0 8px; }
-  .custom-size[hidden] { display: none; }
-  .custom-size input { width: 96px; padding: 10px 10px; }
+  .card figure { margin: 0; aspect-ratio: 1; background: var(--thumb-bg); max-height: 240px; display: grid; place-items: center; overflow: hidden; }
+  .card img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+  .card dl {
+    margin: 0; padding: 6px 9px; display: grid; grid-template-columns: auto 1fr;
+    gap: 1px 10px; font-size: 11px;
+  }
+  .card dt { color: var(--muted); }
+  .card dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+  .card-actions { padding: 0 9px 8px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .card .pending, .card .err {
+    font-weight: 600; font-size: 12px; text-align: center; padding: 14px;
+    display: grid; place-items: center; height: 100%; width: 100%;
+  }
+  .card .pending { color: var(--muted); animation: pulse 1.6s ease-in-out infinite; }
+  .card .pending.running { color: var(--accent); }
+  .card .err { color: var(--err); }
+  .card .err.cancelled { color: var(--muted); }
+  @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .card .pending { animation: none; } }
+
+  /* Bottom live cURL dock */
+  .curl-dock {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .curl-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 6px 12px; cursor: pointer; user-select: none;
+  }
+  .curl-bar:hover { background: var(--surface-2); }
+  .curl-bar-left { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+  .curl-bar-right { display: flex; align-items: center; gap: 8px; }
+  .curl-body {
+    display: none; border-top: 1px solid var(--border);
+    background: var(--code-bg); color: var(--code-ink);
+    padding: 10px 12px; max-height: 180px; overflow: auto;
+  }
+  .curl-dock.open .curl-body { display: block; }
+  .curl-body pre {
+    margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all;
+  }
+
+  /* Modals */
+  dialog {
+    padding: 0; border: 1px solid var(--border); border-radius: 9px;
+    background: var(--surface); color: var(--ink);
+    max-height: calc(100dvh - 32px);
+  }
+  dialog::backdrop { background: rgba(13, 17, 23, 0.65); }
+  .modal-md { width: min(740px, calc(100vw - 28px)); }
+  .modal-sm { width: min(460px, calc(100vw - 28px)); }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg);
+  }
+  .modal-head h3 { margin: 0; font-family: "Palatino Linotype", Georgia, serif; font-size: 18px; }
+  .modal-body { padding: 14px 16px; overflow-y: auto; max-height: calc(100dvh - 120px); }
+  .model-card {
+    border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px;
+    background: var(--bg); margin-bottom: 10px;
+  }
+  .model-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .model-files { margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .model-file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border);
+  }
+  .code-box {
+    background: var(--code-bg); color: var(--code-ink); border-radius: 6px;
+    padding: 9px 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all;
+    margin: 6px 0;
+  }
+  .doc-row {
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg); margin-bottom: 7px;
+  }
+  .doc-row code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .method-badge {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px;
+    border-radius: 4px; margin-right: 6px; background: var(--accent-soft); color: var(--accent);
+  }
+  .exp-body { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 14px 16px; }
+  @media (max-width: 640px) { .exp-body { grid-template-columns: 1fr; } }
+  .exp-preview-wrap {
+    border: 1px solid var(--border); border-radius: 6px; aspect-ratio: 1; display: grid; place-items: center;
+    background-color: #e6e2da;
+    background-image: linear-gradient(45deg, #d7d2c9 25%, transparent 25%), linear-gradient(-45deg, #d7d2c9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d7d2c9 75%), linear-gradient(-45deg, transparent 75%, #d7d2c9 75%);
+    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  }
+  .exp-preview-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+
+  /* Lightbox */
   dialog#lightbox {
     width: 100vw; height: 100dvh; max-width: none; max-height: none;
-    margin: 0; padding: 0; border: 0; background: rgba(18, 15, 12, .92);
-    color: var(--paper); display: none; flex-direction: column;
+    margin: 0; padding: 0; border: 0; border-radius: 0;
+    background: rgba(13, 17, 23, 0.94); color: #f4f0e8;
+    display: none; flex-direction: column;
   }
   dialog#lightbox[open] { display: flex; }
   dialog#lightbox::backdrop { background: transparent; }
   .lb-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 10px 16px; padding: 12px 18px; border-bottom: 1px solid rgba(255, 255, 255, .14);
-    background: rgba(18, 15, 12, .85);
+    gap: 10px 14px; padding: 10px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(13, 17, 23, 0.85);
   }
-  .lb-title { font-weight: 700; font-size: 15px; }
-  .lb-sub { font-size: 13px; color: #c7bdb0; margin-left: 10px; }
-  .lb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .lb-title { font-weight: 700; font-size: 14px; }
+  .lb-sub { font-size: 12px; color: #b8bec7; margin-left: 8px; }
+  .lb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .lb-btn {
-    background: rgba(255, 255, 255, .1); color: var(--paper); border: 1px solid rgba(255, 255, 255, .2);
-    padding: 6px 11px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none;
+    background: rgba(255, 255, 255, 0.1); color: #f4f0e8; border: 1px solid rgba(255, 255, 255, 0.2);
+    padding: 5px 10px; border-radius: 5px; font: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-decoration: none;
   }
-  .lb-btn:hover { background: rgba(255, 255, 255, .2); filter: none; }
-  .lb-zoom-label { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 46px; text-align: center; color: #c7bdb0; }
+  .lb-btn:hover { background: rgba(255, 255, 255, 0.2); }
+  .lb-zoom-label { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 42px; text-align: center; color: #b8bec7; }
   .lb-stage {
     flex: 1 1 0; min-height: 0; overflow: hidden; display: grid; place-items: center;
     cursor: zoom-in; user-select: none; touch-action: none;
   }
   .lb-stage.zoomed { cursor: grab; }
   .lb-stage.dragging { cursor: grabbing; }
-  dialog#exportDialog {
-    width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
-    padding: 0; border: 1px solid var(--line); background: var(--paper); color: var(--ink);
-  }
-  dialog#exportDialog::backdrop { background: rgba(18, 15, 12, .65); }
-  .exp-head {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel);
-  }
-  .exp-head h3 { margin: 0; font-family: "Palatino Linotype", Georgia, serif; font-size: 20px; }
-  .exp-body { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 18px; }
-  @media (max-width: 640px) { .exp-body { grid-template-columns: 1fr; } }
-  .exp-preview-wrap {
-    border: 1px solid var(--line); aspect-ratio: 1; display: grid; place-items: center;
-    background-color: #eee;
-    background-image: linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%);
-    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-  }
-  .exp-preview-wrap img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
-  .exp-info { font-size: 13px; margin-top: 8px; font-variant-numeric: tabular-nums; }
-  .exp-form { display: flex; flex-direction: column; gap: 10px; }
-  .exp-form .field { margin: 0 0 4px; }
-  .exp-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .exp-checks { display: flex; flex-direction: column; gap: 6px; font-size: 14px; margin-top: 4px; }
-  .exp-checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-  .exp-checks input { accent-color: var(--accent); width: 16px; height: 16px; }
-  .exp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 8px; }
-  .exp-actions a.btn-primary {
-    background: var(--accent); color: var(--accent-ink); padding: 9px 16px;
-    font-weight: 700; font-size: 13px; text-decoration: none; display: inline-block;
-  }
   .lb-stage img {
-    max-width: calc(100vw - 48px); max-height: calc(100dvh - 100px);
-    object-fit: contain; transform-origin: center center; will-change: transform;
-    pointer-events: none;
+    max-width: calc(100vw - 40px); max-height: calc(100dvh - 90px);
+    object-fit: contain; transform-origin: center center; will-change: transform; pointer-events: none;
   }
-  .card .pending, .card .err { font-weight: 600; }
-  .card .pending.running { color: var(--accent); }
-  .card .pending {
-    height: 100%; display: grid; place-items: center; color: var(--ink-soft);
-    animation: pulse 1.6s ease-in-out infinite; text-align: center; padding: 16px;
+
+  /* Responsive collapse */
+  @media (max-width: 1080px) {
+    .app { height: auto; min-height: 100dvh; }
+    .studio { grid-template-columns: 1fr; }
+    .panel-body { max-height: 460px; }
+    .brand-sub { display: none; }
   }
-  @keyframes pulse { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .card .pending { animation: none; } }
-  .card dl { margin: 0; padding: 8px 12px 10px; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12.5px; }
-  .card dt { color: var(--ink-soft); }
-  .card dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-all; }
-  .card .err.cancelled { color: var(--ink-soft); }
-  .card .err { color: var(--err); height: 100%; display: grid; place-items: center; text-align: center; padding: 16px; }
-  .footnote { color: var(--ink-soft); font-size: 13px; margin-top: 36px; max-width: 62ch; }
 </style>
 </head>
 <body>
-<p class="eyebrow">Visus · Mac mini image service</p>
-<h1>Image console</h1>
-<p class="lede">One prompt, several models: each selected model runs in turn —
-switching models reloads the engine, so generation is deliberately one at a time.</p>
-
-<section aria-label="Service status">
-  <dl class="readout">
-    <div class="cell"><dt>Proxy</dt><dd><span class="dot" id="proxyDot"></span><span id="stProxy">…</span><span class="sub" id="stUptime"></span></dd></div>
-    <div class="cell"><dt>Engine</dt><dd><span class="dot" id="engineDot"></span><span id="stEngine">…</span><span class="sub" id="stProfile"></span></dd></div>
-    <div class="cell"><dt>Engine memory</dt><dd id="stMemory">…</dd></div>
-    <div class="cell"><dt>Requests</dt><dd id="stInflight">…</dd></div>
-    <div class="cell"><dt>Idle timeout</dt><dd id="stIdle">…</dd></div>
-  </dl>
-</section>
-
-<form id="genForm">
-  <label class="field" for="prompt">Prompt</label>
-  <textarea id="prompt" rows="3" required placeholder="a red fox standing in falling snow, cinematic photograph"></textarea>
-
-  <fieldset>
-    <legend class="field" id="modelsLabel">Models</legend>
-    <div class="model-block">
-      <label class="model-row"><input type="checkbox" name="model" value="sd-cpp-local" checked>
-        <span><span class="model-name">FLUX.2 Klein 4B</span> <span class="model-note">· <span data-steps="sd-cpp-local">4</span> steps · fastest · Apache-2.0</span></span></label>
-      <details class="model-settings" data-model="sd-cpp-local"><summary>Settings</summary></details>
-    </div>
-    <div class="model-block">
-      <label class="model-row"><input type="checkbox" name="model" value="sd-zimage" checked>
-        <span><span class="model-name">Z-Image Turbo</span> <span class="model-note">· <span data-steps="sd-zimage">8</span> steps · text &amp; photorealism · Apache-2.0</span></span></label>
-      <details class="model-settings" data-model="sd-zimage"><summary>Settings</summary></details>
-    </div>
-    <div class="model-block">
-      <label class="model-row"><input type="checkbox" name="model" value="sd-flux3" checked>
-        <span><span class="model-name">FLUX.3 Image Klein</span> <span class="model-note">· <span data-steps="sd-flux3">16</span> steps · highest quality · Kommunity license</span></span></label>
-      <details class="model-settings" data-model="sd-flux3"><summary>Settings</summary></details>
-    </div>
-  </fieldset>
-
-  <label class="field" for="refImage">Reference image (optional)</label>
-  <div class="ref-box" id="refBox">
-    <img class="ref-preview" id="refPreview" alt="Reference preview" hidden>
-    <div class="ref-controls">
-      <input type="file" id="refImage" accept="image/png,image/jpeg,image/webp">
-      <select id="refMode" hidden aria-label="Image mode">
-        <option value="img2img" selected>Img2img (all models)</option>
-        <option value="edit">Reference edit (FLUX.2 and FLUX.3 only)</option>
-      </select>
-      <label class="ref-strength" id="refStrengthWrap" hidden>
-        <span>Strength</span>
-        <input type="range" id="refStrength" min="0" max="1" step="0.05" value="0.50" title="Lower values (0.35–0.55) preserve the reference image better, especially on Z-Image Turbo">
-        <output id="refStrengthOut">0.50</output>
-      </label>
-      <button type="button" class="btn-ghost" id="clearRefBtn" hidden>Clear</button>
-      <span class="model-note" id="refNote" hidden>Z-Image Turbo does not support reference edit and will be skipped.</span>
-    </div>
-  </div>
-
-  <div class="row">
-    <div class="grow">
-      <label class="field" for="size">Size</label>
-      <select id="size">
-        <option value="128x128">1:1 · 128 × 128 (quick test)</option>
-        <option value="256x256">1:1 · 256 × 256</option>
-        <option value="512x512" selected>1:1 · 512 × 512</option>
-        <option value="768x768">1:1 · 768 × 768</option>
-        <option value="1024x1024">1:1 · 1024 × 1024</option>
-        <option value="768x576">4:3 · 768 × 576</option>
-        <option value="1024x768">4:3 · 1024 × 768</option>
-        <option value="1024x576">16:9 · 1024 × 576</option>
-        <option value="768x1024">3:4 · 768 × 1024</option>
-        <option value="576x1024">9:16 · 576 × 1024</option>
-        <option value="custom">Custom W × H…</option>
-      </select>
-    </div>
-    <div class="custom-size" id="customSizeWrap" hidden>
+<div class="app">
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="brand">
+      <img src="/logo.jpg" class="app-logo" alt="Visus Logo">
       <div>
-        <label class="field" for="customW">Width</label>
-        <input type="number" id="customW" min="64" max="2048" step="16" value="640">
-      </div>
-      <div>
-        <label class="field" for="customH">Height</label>
-        <input type="number" id="customH" min="64" max="2048" step="16" value="480">
+        <h1 class="brand-title">Visus</h1>
+        <div class="brand-sub">Multi-engine local image hub (Text, Edit, Img2Img, Post-Process)</div>
       </div>
     </div>
-    <div>
-      <label class="field" for="variations">Variations</label>
-      <select id="variations">
-        <option value="1" selected>1</option>
-        <option value="2">2</option>
-        <option value="3">3</option>
-        <option value="4">4</option>
-      </select>
+
+    <div class="status-pills" aria-label="Service status">
+      <span class="pill"><span class="dot" id="proxyDot"></span>Proxy <strong id="stProxy">…</strong> <span id="stUptime"></span></span>
+      <span class="pill"><span class="dot" id="engineDot"></span>Engine <strong id="stEngine">…</strong> <span id="stProfile"></span></span>
+      <span class="pill">RSS <strong id="stMemory">—</strong></span>
+      <span class="pill">In-flight <strong id="stInflight">0</strong></span>
+      <span class="pill">Idle <strong id="stIdle">60s</strong></span>
     </div>
-    <button type="submit" id="generateBtn">Generate</button>
-    <button type="button" id="stopBtn" class="btn-ghost" hidden>Stop</button>
+
+    <div class="header-actions">
+      <button type="button" class="btn-ghost btn-sm" id="themeBtn" title="Toggle Paper / Dark Studio theme">Dark</button>
+      <button type="button" class="btn-ghost btn-sm" id="apiDocsBtn">API Docs</button>
+      <button type="button" class="btn-ghost btn-sm" id="mcpBtn">MCP</button>
+      <button type="button" class="btn-primary btn-sm" id="modelsBtn">Manage Models <span id="modelsCountPill" style="opacity:.85"></span></button>
+      <button type="button" class="btn-danger btn-sm" id="unloadBtn" disabled title="Stop sd-server immediately to free memory">Unload</button>
+    </div>
+  </header>
+
+  <!-- 3-Column Studio Grid -->
+  <div class="studio">
+    <!-- Left Sidebar -->
+    <aside class="col">
+      <section class="panel grow" id="presetsPanel">
+        <div class="panel-head">
+          <button type="button" class="panel-title" data-collapse="presetsPanel">
+            <span>▾</span> Presets <span class="count-badge" id="presetsCount">0</span>
+          </button>
+          <button type="button" class="btn-ghost btn-sm btn-icon" id="savePresetBtnTop" title="Save current settings as preset">+</button>
+        </div>
+        <div class="panel-body">
+          <div class="sidebar-list" id="presetsList">
+            <div class="empty-mini">No presets saved yet. Configure a prompt &amp; model, then click <strong>+</strong> or <strong>Save as preset</strong>.</div>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Workspace -->
+    <main class="panel">
+      <nav class="tabs" role="tablist" aria-label="Studio mode">
+        <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="generate">Generate</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="edit">Img2Img / Edit</button>
+        <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="postprocess">Post-Process</button>
+      </nav>
+
+      <div class="workspace-body">
+        <!-- Generate / Img2Img shared form -->
+        <form id="genForm">
+          <div class="field-label" style="margin-top:0">
+            <label for="prompt">Prompt</label>
+            <button type="button" class="btn-ghost btn-sm" id="savePresetBtn">Save as preset</button>
+          </div>
+
+          <div class="toolbar" aria-label="Prompt builder">
+            <select id="addStyle" aria-label="Add style">
+              <option value="">+ Style</option>
+              <option value="photorealistic, 35mm photography">Photorealistic</option>
+              <option value="editorial studio photography">Editorial photo</option>
+              <option value="cinematic film still, color graded">Cinematic still</option>
+              <option value="minimalist flat vector illustration">Flat vector</option>
+              <option value="isometric 3D clay render">3D clay render</option>
+              <option value="detailed watercolor painting">Watercolor</option>
+              <option value="clean product photography">Product shot</option>
+            </select>
+            <select id="addLighting" aria-label="Add lighting">
+              <option value="">+ Lighting</option>
+              <option value="soft natural morning light">Morning light</option>
+              <option value="golden hour rim lighting">Golden hour</option>
+              <option value="dramatic chiaroscuro lighting">Dramatic</option>
+              <option value="soft diffused studio softbox lighting">Studio softbox</option>
+              <option value="moody neon reflections at night">Neon night</option>
+            </select>
+            <select id="addCamera" aria-label="Add lens or composition">
+              <option value="">+ Lens / Frame</option>
+              <option value="shot on 50mm f/1.4, shallow depth of field">50mm f/1.4</option>
+              <option value="85mm portrait lens, crisp focus on eyes">85mm portrait</option>
+              <option value="wide-angle 24mm establishing shot">24mm wide</option>
+              <option value="macro close-up, fine surface texture">Macro close-up</option>
+              <option value="centered composition, clean negative space">Centered</option>
+            </select>
+            <select id="addQuality" aria-label="Add quality modifier">
+              <option value="">+ Quality</option>
+              <option value="sharp focus, rich natural texture, no artifacts">Sharp &amp; clean</option>
+              <option value="crisp typography, legible balanced lettering">Crisp text</option>
+              <option value="high dynamic range, realistic materials">HDR materials</option>
+              <option value="isolated on plain neutral background">Isolated subject</option>
+            </select>
+            <select id="templateSelect" class="tmpl-select" aria-label="Prompt templates">
+              <option value="">Templates…</option>
+              <option value="product">Product Hero Shot</option>
+              <option value="portrait">Editorial Portrait</option>
+              <option value="icon">Minimal App Icon</option>
+              <option value="poster">Poster With Text</option>
+              <option value="scene">Cinematic Landscape</option>
+            </select>
+            <button type="button" class="btn-ghost btn-sm" id="clearPromptBtn">Clear</button>
+          </div>
+
+          <textarea id="prompt" rows="3" required placeholder="a red fox standing in falling snow, cinematic photograph"></textarea>
+
+          <!-- Reference Image Section (shown prominently in Img2Img / Edit tab, also accessible when a file is attached) -->
+          <div id="refSection" hidden>
+            <label class="field-label" for="refImage">Reference image</label>
+            <div class="ref-box" id="refBox">
+              <img class="ref-preview" id="refPreview" alt="Reference preview" hidden>
+              <div class="ref-controls">
+                <input type="file" id="refImage" accept="image/png,image/jpeg,image/webp">
+                <select id="refMode" hidden aria-label="Image mode">
+                  <option value="img2img" selected>Img2img (all models)</option>
+                  <option value="edit">Reference edit (FLUX.2 &amp; FLUX.3 only)</option>
+                </select>
+                <label class="ref-strength" id="refStrengthWrap" hidden>
+                  <span>Strength</span>
+                  <input type="range" id="refStrength" min="0" max="1" step="0.05" value="0.50" title="Lower values (0.35–0.55) preserve the reference image better">
+                  <output id="refStrengthOut">0.50</output>
+                </label>
+                <button type="button" class="btn-ghost btn-sm" id="clearRefBtn" hidden>Clear</button>
+                <span class="model-note" id="refNote" hidden>Z-Image Turbo does not support reference edit and will be skipped.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-label">
+            <span id="modelsHeading">Models</span>
+            <span class="model-note" id="modelsHint">Only one model loads in memory at a time</span>
+          </div>
+          <div class="model-list" id="modelList">
+            <div class="empty-mini" id="noModelsEmpty" hidden style="border:0; border-radius:0;">No downloaded models found. Open <button type="button" class="btn-ghost btn-sm" id="noModelsManageBtn">Manage Models</button> to see required files.</div>
+            <div class="model-block" data-model-block="sd-cpp-local">
+              <label class="model-row">
+                <span class="model-row-left">
+                  <input type="checkbox" name="model" value="sd-cpp-local" checked>
+                  <span class="model-name">FLUX.2 Klein 4B</span>
+                  <span class="model-note"><span data-steps="sd-cpp-local">4</span> steps · fastest</span>
+                </span>
+                <span class="model-row-left">
+                  <span class="tag" data-avail="sd-cpp-local">…</span>
+                  <span class="tag">Apache-2.0</span>
+                </span>
+              </label>
+              <details class="model-settings" data-model="sd-cpp-local"><summary>Settings</summary></details>
+            </div>
+            <div class="model-block" data-model-block="sd-zimage">
+              <label class="model-row">
+                <span class="model-row-left">
+                  <input type="checkbox" name="model" value="sd-zimage" checked>
+                  <span class="model-name">Z-Image Turbo</span>
+                  <span class="model-note"><span data-steps="sd-zimage">8</span> steps · text &amp; photorealism</span>
+                </span>
+                <span class="model-row-left">
+                  <span class="tag" data-avail="sd-zimage">…</span>
+                  <span class="tag">Apache-2.0</span>
+                </span>
+              </label>
+              <details class="model-settings" data-model="sd-zimage"><summary>Settings</summary></details>
+            </div>
+            <div class="model-block" data-model-block="sd-flux3">
+              <label class="model-row">
+                <span class="model-row-left">
+                  <input type="checkbox" name="model" value="sd-flux3" checked>
+                  <span class="model-name">FLUX.3 Image Klein</span>
+                  <span class="model-note"><span data-steps="sd-flux3">16</span> steps · highest quality</span>
+                </span>
+                <span class="model-row-left">
+                  <span class="tag" data-avail="sd-flux3">…</span>
+                  <span class="tag warn">Kommunity</span>
+                </span>
+              </label>
+              <details class="model-settings" data-model="sd-flux3"><summary>Settings</summary></details>
+            </div>
+          </div>
+
+          <div class="action-row">
+            <div class="grow">
+              <label class="field-label" for="size">Size</label>
+              <select id="size">
+                <option value="128x128">1:1 · 128 × 128 (quick test)</option>
+                <option value="256x256">1:1 · 256 × 256</option>
+                <option value="512x512" selected>1:1 · 512 × 512</option>
+                <option value="768x768">1:1 · 768 × 768</option>
+                <option value="1024x1024">1:1 · 1024 × 1024</option>
+                <option value="768x576">4:3 · 768 × 576</option>
+                <option value="1024x768">4:3 · 1024 × 768</option>
+                <option value="1024x576">16:9 · 1024 × 576</option>
+                <option value="768x1024">3:4 · 768 × 1024</option>
+                <option value="576x1024">9:16 · 576 × 1024</option>
+                <option value="custom">Custom W × H…</option>
+              </select>
+            </div>
+            <div class="custom-size" id="customSizeWrap" hidden>
+              <div>
+                <label class="field-label" for="customW">Width</label>
+                <input type="number" id="customW" min="64" max="2048" step="16" value="640">
+              </div>
+              <div>
+                <label class="field-label" for="customH">Height</label>
+                <input type="number" id="customH" min="64" max="2048" step="16" value="480">
+              </div>
+            </div>
+            <div>
+              <label class="field-label" for="variations">Variations</label>
+              <select id="variations">
+                <option value="1" selected>1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary btn-lg" id="generateBtn">Generate</button>
+            <button type="button" class="btn-danger btn-lg" id="stopBtn" hidden>Stop</button>
+          </div>
+          <p id="progress" class="status-line" aria-live="polite"></p>
+        </form>
+
+        <!-- Standalone Post-Process Tab -->
+        <section id="postprocessPane" hidden>
+          <div class="field-label" style="margin-top:0">
+            <span>Upload or drop an image to upscale, convert, or remove background</span>
+            <input type="file" id="ppFile" accept="image/png,image/jpeg,image/webp" style="width:auto">
+          </div>
+          <div class="pp-grid">
+            <div>
+              <div class="pp-preview-wrap" id="ppDrop">
+                <span class="model-note" id="ppEmpty">Choose an image above, or click <strong>Export…</strong> on any output card.</span>
+                <img id="ppImg" alt="Post-process preview" hidden>
+              </div>
+              <p class="status-line" id="ppInfo">Ready.</p>
+            </div>
+            <div class="exp-form">
+              <div class="exp-row2">
+                <div>
+                  <label class="field-label" for="ppFormat" style="margin-top:0">Format</label>
+                  <select id="ppFormat">
+                    <option value="webp" selected>WebP</option>
+                    <option value="png">PNG</option>
+                    <option value="jpeg">JPEG</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="ppQuality" style="margin-top:0">Quality</label>
+                  <input type="number" id="ppQuality" min="1" max="100" value="85">
+                </div>
+              </div>
+              <div>
+                <label class="field-label" for="ppUpscale">Upscale (Lanczos + sharpen)</label>
+                <select id="ppUpscale">
+                  <option value="1" selected>1× (original)</option>
+                  <option value="2">2×</option>
+                  <option value="4">4×</option>
+                </select>
+              </div>
+              <div class="exp-row2">
+                <div>
+                  <label class="field-label" for="ppW">Width</label>
+                  <input type="number" id="ppW" min="16" max="4096" placeholder="Auto">
+                </div>
+                <div>
+                  <label class="field-label" for="ppH">Height</label>
+                  <input type="number" id="ppH" min="16" max="4096" placeholder="Auto">
+                </div>
+              </div>
+              <div class="exp-checks">
+                <label><input type="checkbox" id="ppRemoveBg"> Remove background (Apple Vision)</label>
+                <label><input type="checkbox" id="ppStripMeta" checked> Strip metadata</label>
+              </div>
+              <button type="button" class="btn-primary" id="ppApply" disabled>Apply</button>
+              <a class="btn btn-ghost" id="ppDownload" download="visus-export.webp" hidden>Download</a>
+              <button type="button" class="btn-ghost" id="ppPack" disabled>Download pack (.zip)</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Right Sidebar: Outputs -->
+    <aside class="panel" id="outputsPanel">
+      <div class="panel-head">
+        <span class="panel-title">Outputs <span class="count-badge" id="outputsCount">0</span></span>
+        <div style="display:flex; gap:4px;">
+          <button type="button" class="btn-ghost btn-sm" id="pruneBtn" hidden>Prune…</button>
+          <button type="button" class="btn-danger btn-sm" id="clearAllBtn" hidden>Clear</button>
+        </div>
+      </div>
+
+      <div class="filter-bar" aria-label="Filter outputs">
+        <div class="filter-row-3">
+          <input type="search" id="fltSearch" placeholder="Search prompts…">
+          <button type="button" class="btn-ghost btn-sm" id="fltReset">Reset</button>
+        </div>
+        <div class="filter-row">
+          <select id="fltModel" aria-label="Filter by model">
+            <option value="">All models</option>
+            <option value="sd-cpp-local">FLUX.2 Klein 4B</option>
+            <option value="sd-zimage">Z-Image Turbo</option>
+            <option value="sd-flux3">FLUX.3 Image Klein</option>
+          </select>
+          <select id="fltMode" aria-label="Filter by mode">
+            <option value="">All modes</option>
+            <option value="txt2img">txt2img</option>
+            <option value="img2img">img2img</option>
+            <option value="edit">edit</option>
+          </select>
+        </div>
+        <select id="fltTime" aria-label="Filter by time">
+          <option value="0">All time</option>
+          <option value="900">Last 15 min</option>
+          <option value="3600">Last 1 hour</option>
+          <option value="86400">Last 24 hours</option>
+          <option value="604800">Last 7 days</option>
+        </select>
+      </div>
+
+      <div class="panel-body">
+        <div class="empty-mini" id="emptyState">No images yet. Enter a prompt, pick an available model, and click <strong>Generate</strong>.</div>
+        <div class="outputs-list" id="grid"></div>
+      </div>
+    </aside>
   </div>
-  <p id="progress" class="status" aria-live="polite"></p>
-</form>
 
-<div class="results-head">
-  <h2>Results</h2>
-  <div class="head-actions">
-    <button type="button" class="btn-ghost" id="pruneBtn" hidden>Prune old…</button>
-    <button type="button" class="btn-ghost" id="clearAllBtn" hidden>Clear all</button>
-  </div>
+  <!-- Bottom Live cURL Dock -->
+  <section class="curl-dock" id="curlDock" aria-label="Live API curl preview">
+    <div class="curl-bar" id="curlToggle">
+      <div class="curl-bar-left">
+        <span id="curlChevron">▸</span>
+        <span id="curlToggleLabel">Show curl</span>
+        <span class="model-note" id="curlEndpoint">/v1/images/generations</span>
+      </div>
+      <div class="curl-bar-right">
+        <button type="button" class="btn-ghost btn-sm" id="curlCopyBtn">Copy</button>
+        <span class="tag" id="curlStatusTag">waiting</span>
+      </div>
+    </div>
+    <div class="curl-body">
+      <pre id="curlPreview"></pre>
+    </div>
+  </section>
 </div>
-<div id="results">
-  <p class="empty" id="emptyState">No images yet. Enter a prompt, pick a model and click Generate.</p>
-  <div class="grid" id="grid"></div>
-</div>
 
-<p class="footnote">Peak memory is the sd-server RSS sampled while that model generated.
-Step counts and seeds are per the profile that ran. The proxy itself idles at
-~15 MB; the engine unloads after the idle timeout shown above.</p>
-
+<!-- Lightbox -->
 <dialog id="lightbox" aria-label="Expanded image">
   <div class="lb-bar">
     <div><span class="lb-title" id="lbTitle"></span><span class="lb-sub" id="lbSub"></span></div>
@@ -387,20 +924,21 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
   <div class="lb-stage" id="lbStage"><img id="lbImg" alt=""></div>
 </dialog>
 
-<dialog id="exportDialog" aria-label="Prod export &amp; post-process">
-  <div class="exp-head">
+<!-- Export / Post-Process Dialog -->
+<dialog id="exportDialog" class="modal-md" aria-label="Prod export and post-process">
+  <div class="modal-head">
     <h3>Prod export &amp; post-process</h3>
-    <button type="button" class="btn-ghost" id="expClose">Close</button>
+    <button type="button" class="btn-ghost btn-sm" id="expClose">Close</button>
   </div>
   <div class="exp-body">
     <div>
       <div class="exp-preview-wrap"><img id="expImg" alt="Export preview"></div>
-      <div class="exp-info status" id="expInfo">Original image</div>
+      <div class="status-line" id="expInfo">Original image</div>
     </div>
     <div class="exp-form">
       <div class="exp-row2">
         <div>
-          <label class="field" for="expFormat">Format</label>
+          <label class="field-label" for="expFormat" style="margin-top:0">Format</label>
           <select id="expFormat">
             <option value="webp" selected>WebP</option>
             <option value="png">PNG</option>
@@ -408,12 +946,12 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
           </select>
         </div>
         <div>
-          <label class="field" for="expQuality">Quality</label>
+          <label class="field-label" for="expQuality" style="margin-top:0">Quality</label>
           <input type="number" id="expQuality" min="1" max="100" value="85">
         </div>
       </div>
       <div>
-        <label class="field" for="expUpscale">Local upscale (Lanczos + sharpen)</label>
+        <label class="field-label" for="expUpscale">Local upscale (Lanczos + sharpen)</label>
         <select id="expUpscale">
           <option value="1" selected>1× (original)</option>
           <option value="2">2×</option>
@@ -422,11 +960,11 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
       </div>
       <div class="exp-row2">
         <div>
-          <label class="field" for="expW">Width (optional)</label>
+          <label class="field-label" for="expW">Width (optional)</label>
           <input type="number" id="expW" min="16" max="4096" placeholder="Auto">
         </div>
         <div>
-          <label class="field" for="expH">Height (optional)</label>
+          <label class="field-label" for="expH">Height (optional)</label>
           <input type="number" id="expH" min="16" max="4096" placeholder="Auto">
         </div>
       </div>
@@ -434,38 +972,87 @@ Step counts and seeds are per the profile that ran. The proxy itself idles at
         <label><input type="checkbox" id="expRemoveBg"> Remove background (Apple Vision)</label>
         <label><input type="checkbox" id="expStripMeta" checked> Strip metadata</label>
       </div>
-      <div class="exp-actions">
-        <button type="button" id="expApply">Apply</button>
-        <a class="btn-primary" id="expDownload" download="visus-prod.webp">Download</a>
-        <button type="button" class="btn-ghost" id="expPack">Download pack (.zip)</button>
-        <button type="button" class="btn-ghost" id="expCurl">Copy API cURL</button>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; padding-top:8px;">
+        <button type="button" class="btn-primary" id="expApply">Apply</button>
+        <a class="btn btn-ghost" id="expDownload" download="visus-prod.webp">Download</a>
+        <button type="button" class="btn-ghost" id="expPack">Pack (.zip)</button>
+        <button type="button" class="btn-ghost" id="expCurl">Copy cURL</button>
       </div>
     </div>
   </div>
 </dialog>
 
+<!-- Manage Models Modal -->
+<dialog id="modelsModal" class="modal-md" aria-label="Manage Models">
+  <div class="modal-head">
+    <h3 id="modelsModalTitle">Manage Models</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close="modelsModal">Close</button>
+  </div>
+  <div class="modal-body" id="modelsModalBody"></div>
+</dialog>
+
+<!-- API Docs Modal -->
+<dialog id="apiDocsModal" class="modal-md" aria-label="API Docs">
+  <div class="modal-head">
+    <h3>API Documentation</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close="apiDocsModal">Close</button>
+  </div>
+  <div class="modal-body" id="apiDocsBody"></div>
+</dialog>
+
+<!-- MCP Modal -->
+<dialog id="mcpModal" class="modal-md" aria-label="MCP Server">
+  <div class="modal-head">
+    <h3>MCP Server Integration</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close="mcpModal">Close</button>
+  </div>
+  <div class="modal-body" id="mcpModalBody"></div>
+</dialog>
+
+<!-- Run / Generation Details Modal -->
+<dialog id="detailsModal" class="modal-md" aria-label="Generation Details">
+  <div class="modal-head">
+    <h3 id="detTitle">Generation details</h3>
+    <button type="button" class="btn-ghost btn-sm" data-close="detailsModal">Close</button>
+  </div>
+  <div class="modal-body" id="detBody"></div>
+</dialog>
+
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-// One status style: "info" (default, ink-soft), "running" (accent), "error" (err).
 function setStatus(el, text, state = "info") {
   el.textContent = text;
   el.dataset.state = state;
+  if (el === els.progress) {
+    const tag = $("curlStatusTag");
+    if (tag) {
+      tag.textContent = state === "running" ? "running" : state === "error" ? "error" : "waiting";
+      tag.className = "tag" + (state === "running" ? " warn" : state === "error" ? " miss" : "");
+    }
+  }
 }
+
 const els = {
   proxyDot: $("proxyDot"), stProxy: $("stProxy"), stUptime: $("stUptime"),
   engineDot: $("engineDot"), stEngine: $("stEngine"), stProfile: $("stProfile"),
   stMemory: $("stMemory"), stInflight: $("stInflight"), stIdle: $("stIdle"),
+  unloadBtn: $("unloadBtn"), themeBtn: $("themeBtn"),
   prompt: $("prompt"), size: $("size"), customSizeWrap: $("customSizeWrap"),
   customW: $("customW"), customH: $("customH"), variations: $("variations"),
   btn: $("generateBtn"), stop: $("stopBtn"),
-  refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
+  refSection: $("refSection"), refBox: $("refBox"), refImage: $("refImage"), refPreview: $("refPreview"),
   refMode: $("refMode"), refNote: $("refNote"),
   refStrengthWrap: $("refStrengthWrap"), refStrength: $("refStrength"),
   refStrengthOut: $("refStrengthOut"), clearRef: $("clearRefBtn"),
   progress: $("progress"), grid: $("grid"), empty: $("emptyState"),
   form: $("genForm"), clearAll: $("clearAllBtn"), prune: $("pruneBtn"),
+  postprocessPane: $("postprocessPane"),
 };
+
+let activeTab = "generate";
+let latestStatus = null;
+let autoUncheckedOnce = false;
 let stepsMap = { "sd-cpp-local": 4, "sd-zimage": 8, "sd-flux3": 16 };
 const modelLabels = {
   "sd-cpp-local": "FLUX.2 Klein 4B",
@@ -476,6 +1063,95 @@ const modelLabel = (id) => modelLabels[id] || id;
 const SAMPLERS = ["euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "lcm", "ddim_trailing", "tcd", "res_multistep", "res_2s", "er_sde", "lms"];
 const SCHEDULERS = ["discrete", "karras", "exponential", "ays", "gits", "sgm_uniform", "simple", "smoothstep", "kl_optimal", "lcm", "bong_tangent", "flux2", "flux", "beta"];
 
+const TEMPLATES = {
+  product: "minimalist matte ceramic coffee mug on warm travertine stone, soft diffused studio softbox lighting, clean product photography, sharp focus, subtle shadows, negative space for copy",
+  portrait: "editorial portrait of an architect in a linen jacket inside a sunlit concrete studio, 85mm portrait lens, soft natural morning light, crisp focus on eyes, film grain",
+  icon: "minimalist flat geometric app icon of a stylized prism lens, warm terracotta and cream palette, centered composition, rounded modern silhouette, clean vector illustration",
+  poster: 'bold mid-century modern exhibition poster reading "VISUS STUDIO 2026", crisp typography, legible balanced lettering, warm paper texture, terracotta and charcoal ink',
+  scene: "lone red fox standing in fresh falling snow beside dark pine trees at dusk, cinematic film still, golden hour rim lighting, 35mm photography, atmospheric depth",
+};
+
+// Theme toggle
+function applyTheme(theme) {
+  const next = theme === "dark" ? "dark" : "paper";
+  document.documentElement.dataset.theme = next;
+  els.themeBtn.textContent = next === "dark" ? "Paper" : "Dark";
+  try { localStorage.setItem("visus_theme", next); } catch (e) {}
+}
+try {
+  applyTheme(localStorage.getItem("visus_theme") || "dark");
+} catch (e) {
+  applyTheme("dark");
+}
+els.themeBtn.addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "dark" ? "paper" : "dark");
+});
+
+// Collapsible sidebar panels
+document.querySelectorAll("[data-collapse]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const panel = $(btn.dataset.collapse);
+    if (!panel) return;
+    const collapsed = panel.classList.toggle("collapsed");
+    const chevron = btn.querySelector("span");
+    if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
+  });
+});
+
+// Modal close helpers
+document.querySelectorAll("[data-close]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const dlg = $(btn.dataset.close);
+    if (dlg) dlg.close();
+  });
+});
+
+// Mode Tabs
+function setTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  const isPP = tab === "postprocess";
+  els.form.hidden = isPP;
+  els.postprocessPane.hidden = !isPP;
+  els.refSection.hidden = !(tab === "edit" || !!currentRefFile);
+  updateCurlPreview();
+}
+document.querySelectorAll(".tab-btn").forEach((b) => {
+  b.addEventListener("click", () => setTab(b.dataset.tab));
+});
+
+// Prompt builder toolbar
+function appendPromptPhrase(phrase) {
+  if (!phrase) return;
+  const cur = els.prompt.value.trim();
+  els.prompt.value = cur ? `${cur}, ${phrase}` : phrase;
+  updateCurlPreview();
+}
+["addStyle", "addLighting", "addCamera", "addQuality"].forEach((id) => {
+  $(id).addEventListener("change", (ev) => {
+    appendPromptPhrase(ev.target.value);
+    ev.target.value = "";
+  });
+});
+$("templateSelect").addEventListener("change", (ev) => {
+  const t = TEMPLATES[ev.target.value];
+  if (t) {
+    els.prompt.value = t;
+    updateCurlPreview();
+  }
+  ev.target.value = "";
+});
+$("clearPromptBtn").addEventListener("click", () => {
+  els.prompt.value = "";
+  els.prompt.focus();
+  updateCurlPreview();
+});
+
+// Per-model settings accordions
 function initModelSettings() {
   for (const details of document.querySelectorAll("details.model-settings")) {
     const m = details.dataset.model;
@@ -485,12 +1161,14 @@ function initModelSettings() {
       const wrap = document.createElement("div");
       if (spanAll) wrap.className = "span-all";
       const lbl = document.createElement("label");
-      lbl.className = "field";
+      lbl.className = "field-label";
       const id = `cfg-${m}-${key}`;
       lbl.htmlFor = id;
       lbl.textContent = labelText;
       inputEl.id = id;
       inputEl.dataset.key = key;
+      inputEl.addEventListener("input", updateCurlPreview);
+      inputEl.addEventListener("change", updateCurlPreview);
       wrap.append(lbl, inputEl);
       return wrap;
     };
@@ -522,72 +1200,114 @@ function initModelSettings() {
     neg.placeholder = "Optional — what to avoid";
     grid.append(
       mkField("Steps", "steps", mkNum(1, 100, 1, `Default (${stepsMap[m] ?? "profile"})`)),
-      mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use main slider")),
+      mkField("Strength (img2img)", "strength", mkNum(0, 1, 0.05, "Use slider")),
       mkField("CFG scale", "cfg_scale", mkNum(0, 30, 0.1, "Default (1.0)")),
       mkField("Seed", "seed", (() => {
         const el = mkNum(null, null, 1, "Random (-1)");
         el.title = "Variations use seed, seed+1, ...";
         return el;
       })()),
-      mkField("Sampler", "sampling_method", mkSelect("Default (profile)", SAMPLERS)),
-      mkField("Scheduler", "scheduler", mkSelect("Default (model)", SCHEDULERS)),
+      mkField("Sampler", "sampling_method", mkSelect("Default", SAMPLERS)),
+      mkField("Scheduler", "scheduler", mkSelect("Default", SCHEDULERS)),
       mkField("Negative prompt", "negative_prompt", neg, true),
     );
     details.appendChild(grid);
   }
 }
 initModelSettings();
+
 let generating = false;
 let peakMb = 0;
-let active = null; // {t0, durEl} of the in-flight card
+let active = null;
 
 const fmtUptime = (s) => {
   s = Math.max(0, s | 0);
   const h = String((s / 3600) | 0).padStart(2, "0");
   const m = String(((s % 3600) / 60) | 0).padStart(2, "0");
-  const sec = String(s % 60).padStart(2, "0");
-  return `up ${h}:${m}:${sec}`;
+  return `(${h}:${m})`;
 };
 const fmtDur = (sec) => sec < 90 ? `${sec.toFixed(1)}s` : `${(sec / 60) | 0}m ${String(Math.round(sec % 60)).padStart(2, "0")}s`;
 
-function renderStatus(s) {
-  els.proxyDot.classList.add("on");
-  els.stProxy.textContent = `Running · pid ${s.proxy_pid}`;
-  els.stUptime.textContent = fmtUptime(s.uptime_s);
-  const alive = s.child && s.child.alive;
-  els.engineDot.classList.toggle("on", !!alive);
-  els.stEngine.textContent = alive ? "Loaded" : "Stopped (idle)";
-  els.stProfile.textContent = alive ? s.current_profile : "spawns on first request";
-  els.stMemory.textContent = alive && s.child.rss_mb != null ? `${s.child.rss_mb} MB` : "—";
-  els.stInflight.textContent = s.in_flight;
-  const removeBgEl = document.getElementById("expRemoveBg");
-  if (removeBgEl) {
-    const bgOk = !(s.features && s.features.remove_bg === false);
-    removeBgEl.disabled = !bgOk;
-    if (!bgOk) removeBgEl.checked = false;
-    const lbl = removeBgEl.closest("label");
-    if (lbl) lbl.title = bgOk ? "" : "Background removal is not available on this system";
-    let hint = document.getElementById("expRemoveBgHint");
-    if (!bgOk && !hint && lbl) {
-      hint = document.createElement("span");
-      hint.id = "expRemoveBgHint";
-      hint.className = "hint";
-      hint.textContent = " (not available on this system)";
-      lbl.appendChild(hint);
-    } else if (bgOk && hint) {
-      hint.remove();
+function updateModelsHeader(profiles) {
+  if (!profiles) return;
+  const entries = Object.entries(profiles);
+  const availCount = entries.filter(([, p]) => p.available !== false).length;
+  const missingCount = entries.length - availCount;
+  const pill = $("modelsCountPill");
+  if (pill) pill.textContent = `${availCount}/${entries.length}`;
+
+  const heading = $("modelsHeading");
+  if (heading) {
+    heading.textContent = availCount > 1 ? "Models (run sequentially)" : "Model";
+  }
+
+  const hint = $("modelsHint");
+  if (hint) {
+    if (missingCount > 0) {
+      hint.innerHTML = `${missingCount} not downloaded · <button type="button" class="btn-ghost btn-sm" id="hintManageBtn" style="padding:1px 6px;font-size:10.5px;">Manage Models</button>`;
+      const b = $("hintManageBtn");
+      if (b) b.addEventListener("click", openModelsModal);
+    } else {
+      hint.textContent = "Only one model loads in memory at a time";
     }
   }
+
+  const emptyEl = $("noModelsEmpty");
+  if (emptyEl) emptyEl.hidden = availCount > 0;
+}
+
+function renderStatus(s) {
+  latestStatus = s;
+  els.proxyDot.classList.add("on");
+  els.stProxy.textContent = `pid ${s.proxy_pid}`;
+  els.stUptime.textContent = fmtUptime(s.uptime_s);
+  const alive = !!(s.child && s.child.alive);
+  els.engineDot.classList.toggle("on", alive);
+  els.stEngine.textContent = alive ? "Loaded" : "Idle";
+  els.stProfile.textContent = alive && s.current_profile ? `(${s.current_profile})` : "";
+  els.stMemory.textContent = alive && s.child.rss_mb != null ? `${s.child.rss_mb} MB` : "—";
+  els.stInflight.textContent = s.in_flight;
   els.stIdle.textContent = `${s.idle_timeout_s}s`;
+  els.unloadBtn.disabled = !alive;
+
+  const bgOk = !(s.features && s.features.remove_bg === false);
+  ["expRemoveBg", "ppRemoveBg"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.disabled = !bgOk;
+    if (!bgOk) el.checked = false;
+    const lbl = el.closest("label");
+    if (lbl) lbl.title = bgOk ? "" : "Background removal requires macOS Apple Vision helper";
+  });
+
   if (s.profiles) {
+    updateModelsHeader(s.profiles);
     for (const [name, p] of Object.entries(s.profiles)) {
       stepsMap[name] = p.steps;
       if (p.label) modelLabels[name] = p.label;
-      const el = document.querySelector(`[data-steps="${name}"]`);
-      if (el) el.textContent = p.steps;
-      const stepInput = document.getElementById(`cfg-${name}-steps`);
+      const stepEl = document.querySelector(`[data-steps="${name}"]`);
+      if (stepEl) stepEl.textContent = p.steps;
+      const stepInput = $(`cfg-${name}-steps`);
       if (stepInput) stepInput.placeholder = `Default (${p.steps})`;
+
+      const block = document.querySelector(`[data-model-block="${name}"]`);
+      const availTag = document.querySelector(`[data-avail="${name}"]`);
+      const cb = document.querySelector(`input[name="model"][value="${name}"]`);
+      const isAvail = p.available !== false;
+      if (block) {
+        block.hidden = !isAvail;
+        block.classList.toggle("unavailable", !isAvail);
+      }
+      if (availTag) {
+        availTag.textContent = isAvail ? "✓ Ready" : "Missing";
+        availTag.className = "tag " + (isAvail ? "ok" : "miss");
+      }
+      if (cb) {
+        cb.disabled = !isAvail;
+        if (!isAvail) cb.checked = false;
+      }
     }
+    autoUncheckedOnce = true;
   }
 }
 
@@ -601,12 +1321,196 @@ async function pollStatus() {
     if (active) active.durEl.textContent = fmtDur((performance.now() - active.t0) / 1000);
   } catch (e) {
     els.proxyDot.classList.remove("on");
-    els.stProxy.textContent = "Unreachable";
+    els.stProxy.textContent = "Offline";
   }
 }
-setInterval(pollStatus, 1500);
+setInterval(pollStatus, 1800);
 pollStatus();
 
+// Unload engine button
+els.unloadBtn.addEventListener("click", async () => {
+  els.unloadBtn.disabled = true;
+  try {
+    const resp = await fetch("/api/unload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: false }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
+    setStatus(els.progress, data.was_alive ? `Engine unloaded (freed ~${data.freed_rss_mb} MB).` : "Engine was already idle.", "info");
+    pollStatus();
+  } catch (e) {
+    setStatus(els.progress, `Unload failed: ${e.message}`, "error");
+    pollStatus();
+  }
+});
+
+// Manage Models Modal
+function openModelsModal() {
+  const body = $("modelsModalBody");
+  const profiles = (latestStatus && latestStatus.profiles) || {};
+  body.replaceChildren();
+  const entries = Object.entries(profiles);
+  const totalGb = entries.reduce((acc, [, p]) => acc + (p.total_mb || 0), 0) / 1024;
+  const availCount = entries.filter(([, p]) => p.available !== false).length;
+  const titleEl = $("modelsModalTitle");
+  if (titleEl) titleEl.textContent = `Manage Models (${totalGb.toFixed(1)} GB downloaded)`;
+  const summary = document.createElement("p");
+  summary.className = "model-note";
+  summary.style.marginTop = "0";
+  summary.textContent = `${availCount} of ${entries.length} profiles ready on disk · stored in models/`;
+  body.appendChild(summary);
+
+  for (const [id, p] of entries) {
+    const card = document.createElement("div");
+    card.className = "model-card";
+    const head = document.createElement("div");
+    head.className = "model-card-head";
+    const title = document.createElement("div");
+    title.innerHTML = `<strong>${p.label || id}</strong> <span class="model-note">(${id} · ${p.steps} steps)</span>`;
+    const badges = document.createElement("div");
+    badges.style.display = "flex";
+    badges.style.gap = "5px";
+    const avail = document.createElement("span");
+    avail.className = "tag " + (p.available !== false ? "ok" : "miss");
+    avail.textContent = p.available !== false ? "✓ Ready" : "✗ Missing files";
+    const lic = document.createElement("span");
+    lic.className = "tag " + (p.license && p.license.includes("Kommunity") ? "warn" : "");
+    lic.textContent = p.license || "—";
+    const edit = document.createElement("span");
+    edit.className = "tag";
+    edit.textContent = p.supports_edit ? "txt2img · img2img · edit" : "txt2img · img2img";
+    badges.append(avail, lic, edit);
+    head.append(title, badges);
+    card.appendChild(head);
+
+    if (p.note) {
+      const note = document.createElement("div");
+      note.className = "model-note";
+      note.style.marginTop = "4px";
+      note.textContent = p.note;
+      card.appendChild(note);
+    }
+
+    if (Array.isArray(p.files) && p.files.length) {
+      const filesWrap = document.createElement("div");
+      filesWrap.className = "model-files";
+      for (const f of p.files) {
+        const row = document.createElement("div");
+        row.className = "model-file-row";
+        const l = document.createElement("span");
+        l.textContent = `${f.exists ? "✓" : "✗"} [${f.role}] ${f.path}`;
+        l.style.color = f.exists ? "var(--ink)" : "var(--err)";
+        const r = document.createElement("span");
+        r.className = "model-note";
+        r.textContent = f.exists && f.size_mb != null ? `${f.size_mb} MB` : "not found";
+        row.append(l, r);
+        filesWrap.appendChild(row);
+      }
+      card.appendChild(filesWrap);
+    }
+
+    if (p.repo && p.available === false) {
+      const cmd = `hf download ${p.repo} --local-dir models/`;
+      const pre = document.createElement("div");
+      pre.className = "code-box";
+      pre.textContent = cmd;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "btn-ghost btn-sm";
+      copy.textContent = "Copy download hint";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(cmd);
+          copy.textContent = "Copied!";
+          setTimeout(() => { copy.textContent = "Copy download hint"; }, 1400);
+        } catch (e) {}
+      });
+      card.append(pre, copy);
+    }
+    body.appendChild(card);
+  }
+  $("modelsModal").showModal();
+}
+$("modelsBtn").addEventListener("click", openModelsModal);
+const noModelsManageBtn = $("noModelsManageBtn");
+if (noModelsManageBtn) noModelsManageBtn.addEventListener("click", openModelsModal);
+
+// API Docs Modal
+$("apiDocsBtn").addEventListener("click", () => {
+  const base = window.location.origin;
+  const routes = [
+    ["GET", "/api/status", "Proxy state, active sd-server profile, RSS, model file availability."],
+    ["POST", "/api/unload", "Stop sd-server immediately to free RAM/VRAM (optional {\"force\":true})."],
+    ["POST", "/v1/images/generations", "OpenAI-compatible text-to-image generation."],
+    ["POST", "/v1/images/edits", "Multipart reference-edit generation (FLUX.2 & FLUX.3)."],
+    ["POST", "/sdapi/v1/img2img", "A1111-compatible img2img generation (all models)."],
+    ["GET/POST", "/api/history", "List or save grouped generation runs."],
+    ["POST", "/api/history/prune", "Prune saved runs by max_runs, max_age_days, or max_mb."],
+    ["GET/POST", "/api/presets", "List or save reusable prompt & parameter presets."],
+    ["DELETE", "/api/presets/{id}", "Delete a saved preset."],
+    ["POST", "/api/postprocess", "Resize, upscale, convert format, strip metadata, remove background."],
+    ["POST", "/api/export-pack?zip=1", "Export social/web size pack (OG, Square, Thumb, Story) as zip."],
+    ["POST", "/mcp", "Streamable HTTP MCP JSON-RPC endpoint."],
+  ];
+  const body = $("apiDocsBody");
+  body.replaceChildren();
+  const intro = document.createElement("div");
+  intro.className = "code-box";
+  intro.textContent = `Base URL: ${base}`;
+  body.appendChild(intro);
+  for (const [method, path, desc] of routes) {
+    const row = document.createElement("div");
+    row.className = "doc-row";
+    row.innerHTML = `<span class="method-badge">${method}</span><code>${path}</code><div class="model-note" style="margin-top:3px">${desc}</div>`;
+    body.appendChild(row);
+  }
+  $("apiDocsModal").showModal();
+});
+
+// MCP Modal
+$("mcpBtn").addEventListener("click", () => {
+  const url = `${window.location.origin}/mcp`;
+  const cfg = JSON.stringify({
+    mcpServers: {
+      visus: {
+        url,
+        transport: "streamable-http",
+      },
+    },
+  }, null, 2);
+  const body = $("mcpModalBody");
+  body.replaceChildren();
+  const p = document.createElement("p");
+  p.className = "model-note";
+  p.style.marginTop = "0";
+  p.textContent = "Visus exposes a zero-dependency MCP server over HTTP at /mcp (or stdio via mcp_server.py).";
+  const pre = document.createElement("div");
+  pre.className = "code-box";
+  pre.textContent = cfg;
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "btn-primary btn-sm";
+  copy.textContent = "Copy config JSON";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(cfg);
+      copy.textContent = "Copied!";
+      setTimeout(() => { copy.textContent = "Copy config JSON"; }, 1400);
+    } catch (e) {}
+  });
+  const tools = document.createElement("div");
+  tools.style.marginTop = "12px";
+  tools.innerHTML = `<div class="field-label" style="margin-top:0">Available tools</div>
+    <div class="doc-row"><code>visus_status</code><div class="model-note">Inspect proxy state, loaded model, memory, and availability.</div></div>
+    <div class="doc-row"><code>visus_unload</code><div class="model-note">Immediately stop sd-server to free RAM/VRAM.</div></div>
+    <div class="doc-row"><code>visus_generate_image</code><div class="model-note">Generate images with FLUX.2 Klein 4B, Z-Image Turbo, or FLUX.3 Image Klein.</div></div>`;
+  body.append(p, pre, copy, tools);
+  $("mcpModal").showModal();
+});
+
+// Helpers
 function parseInfo(text, key) {
   const m = (text || "").match(new RegExp(`(?:^|\\n)\\s*${key} = ([^\\n]+)`));
   return m ? m[1].trim() : "";
@@ -624,13 +1528,6 @@ function metaRow(card, pairs) {
   return dl.querySelector('[data-dur="1"]');
 }
 
-function updateResultsChrome() {
-  const hasCards = els.grid.children.length > 0;
-  els.empty.style.display = hasCards ? "none" : "";
-  els.clearAll.hidden = !hasCards;
-  els.prune.hidden = !hasCards;
-}
-
 function buildConfigPairs(cfg) {
   const extra = [];
   if (cfg.cfg_scale != null && cfg.cfg_scale !== "") extra.push(["CFG scale", String(cfg.cfg_scale)]);
@@ -640,12 +1537,180 @@ function buildConfigPairs(cfg) {
   return extra;
 }
 
+function runModeOf(run) {
+  if (run.strength != null) return "img2img";
+  if (run.ref_image_url || run.has_ref) return "edit";
+  return "txt2img";
+}
+
+function updateResultsChrome() {
+  const cards = [...els.grid.children];
+  const visible = cards.filter((c) => !c.hidden).length;
+  $("outputsCount").textContent = String(visible);
+  els.empty.style.display = visible > 0 ? "none" : "";
+  els.clearAll.hidden = cards.length === 0;
+  els.prune.hidden = cards.length === 0;
+}
+
+function applyOutputFilters() {
+  const q = $("fltSearch").value.trim().toLowerCase();
+  const model = $("fltModel").value;
+  const mode = $("fltMode").value;
+  const maxAgeS = parseInt($("fltTime").value, 10) || 0;
+  const now = Date.now();
+  for (const card of els.grid.children) {
+    let show = true;
+    if (q && !(card.dataset.prompt || "").toLowerCase().includes(q)) show = false;
+    if (show && model && !(card.dataset.models || "").split(",").includes(model)) show = false;
+    if (show && mode && card.dataset.mode !== mode) show = false;
+    if (show && maxAgeS > 0) {
+      const ts = parseInt(card.dataset.ts || "0", 10);
+      if (!ts || (now - ts) / 1000 > maxAgeS) show = false;
+    }
+    card.hidden = !show;
+  }
+  updateResultsChrome();
+}
+["fltSearch", "fltModel", "fltMode", "fltTime"].forEach((id) => {
+  $(id).addEventListener("input", applyOutputFilters);
+  $(id).addEventListener("change", applyOutputFilters);
+});
+$("fltReset").addEventListener("click", () => {
+  $("fltSearch").value = "";
+  $("fltModel").value = "";
+  $("fltMode").value = "";
+  $("fltTime").value = "0";
+  applyOutputFilters();
+});
+
+// Regenerate helper (re-populates form from any saved run + optional item)
+function applyRegenerate(run, item = null) {
+  if (run.prompt != null) els.prompt.value = run.prompt;
+  const sz = (item && item.size) || run.size;
+  if (sz) {
+    if ([...els.size.options].some((o) => o.value === sz)) {
+      els.size.value = sz;
+      els.customSizeWrap.hidden = true;
+    } else if (/^\d+x\d+$/.test(sz)) {
+      const [w, h] = sz.split("x");
+      els.size.value = "custom";
+      els.customW.value = w;
+      els.customH.value = h;
+      els.customSizeWrap.hidden = false;
+    }
+  }
+  const targetModels = item && item.model
+    ? [item.model]
+    : [...new Set((run.items || []).map((it) => it.model).filter(Boolean))];
+  if (targetModels.length) {
+    document.querySelectorAll('input[name="model"]').forEach((cb) => {
+      cb.checked = targetModels.includes(cb.value);
+    });
+  }
+  if (item && item.model) {
+    const map = {
+      steps: item.steps,
+      cfg_scale: item.cfg_scale,
+      seed: item.seed != null && item.seed !== "—" ? item.seed : "",
+      sampling_method: item.sampling_method || "",
+      scheduler: item.scheduler || "",
+      negative_prompt: item.negative_prompt || "",
+    };
+    for (const [k, v] of Object.entries(map)) {
+      const el = $(`cfg-${item.model}-${k}`);
+      if (el && v != null) el.value = String(v);
+    }
+    const details = document.querySelector(`details.model-settings[data-model="${item.model}"]`);
+    if (details) details.open = true;
+  }
+  setTab(runModeOf(run) === "txt2img" ? "generate" : "edit");
+  els.prompt.focus();
+  updateCurlPreview();
+  setStatus(els.progress, "Loaded parameters from output — click Generate to regenerate.", "info");
+}
+
+function openDetailsModal(run, item, src) {
+  $("detTitle").textContent = modelLabel(item.model) || item.model || "Details";
+  const body = $("detBody");
+  body.replaceChildren();
+  if (src) {
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "text-align:center; background:var(--thumb-bg); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:12px;";
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = item.model || "";
+    img.style.cssText = "max-width:100%; max-height:300px; object-fit:contain; cursor:zoom-in;";
+    img.addEventListener("click", () => openLightbox(src, modelLabel(item.model), item.size || run.size || ""));
+    wrap.appendChild(img);
+    body.appendChild(wrap);
+  }
+  const pBox = document.createElement("div");
+  pBox.className = "code-box";
+  pBox.textContent = run.prompt || "(no prompt)";
+  body.appendChild(pBox);
+
+  const meta = document.createElement("dl");
+  meta.style.cssText = "display:grid; grid-template-columns:130px 1fr; gap:4px 12px; font-size:12.5px; margin:10px 0;";
+  const pairs = [
+    ["Model", `${modelLabel(item.model)} (${item.model})`],
+    ["Mode", runModeOf(run)],
+    ["Size", item.size || run.size || "—"],
+    ["Steps", item.steps != null ? String(item.steps) : "—"],
+    ["Seed", item.seed != null && item.seed !== "" ? String(item.seed) : "—"],
+    ["Duration", item.duration_s != null ? fmtDur(item.duration_s) : "—"],
+    ["Peak memory", item.peak_mb ? `${Math.round(item.peak_mb)} MB` : "—"],
+    ...buildConfigPairs(item),
+  ];
+  for (const [k, v] of pairs) {
+    const dt = document.createElement("dt"); dt.style.color = "var(--muted)"; dt.textContent = k;
+    const dd = document.createElement("dd"); dd.style.margin = "0"; dd.style.fontWeight = "600"; dd.textContent = v;
+    meta.append(dt, dd);
+  }
+  body.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.style.cssText = "display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;";
+  const regen = document.createElement("button");
+  regen.type = "button";
+  regen.className = "btn-primary btn-sm";
+  regen.textContent = "Regenerate";
+  regen.addEventListener("click", () => {
+    $("detailsModal").close();
+    applyRegenerate(run, item);
+  });
+  actions.appendChild(regen);
+  if (src) {
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "btn-ghost btn-sm";
+    useBtn.textContent = "Use as input";
+    useBtn.addEventListener("click", () => {
+      $("detailsModal").close();
+      useImageAsInput(src, `${item.model || "visus"}.png`);
+    });
+    const dl = document.createElement("a");
+    dl.className = "btn btn-ghost btn-sm";
+    dl.href = src;
+    dl.download = `${item.model || "visus"}.png`;
+    dl.textContent = "Download";
+    actions.append(useBtn, dl);
+  }
+  body.appendChild(actions);
+  $("detailsModal").showModal();
+}
+
 function createRunCard(run, { open = false } = {}) {
   const wrap = document.createElement("div");
   wrap.className = "run-card" + (open ? " open" : "");
+  wrap.dataset.prompt = run.prompt || "";
+  wrap.dataset.mode = runModeOf(run);
+  wrap.dataset.models = [...new Set((run.items || []).map((it) => it.model).filter(Boolean))].join(",");
+  wrap.dataset.ts = String(run.created_at ? Date.parse(run.created_at) || 0 : Date.now());
 
   const summary = document.createElement("div");
   summary.className = "run-summary";
+  const top = document.createElement("div");
+  top.className = "run-summary-top";
   const thumbs = document.createElement("div");
   thumbs.className = "run-thumbs";
   const info = document.createElement("div");
@@ -657,19 +1722,31 @@ function createRunCard(run, { open = false } = {}) {
   metaEl.className = "run-meta";
   const startedText = run.created_at ? new Date(run.created_at).toLocaleString() : "—";
   const labels = (run.items || []).map((it) => modelLabel(it.model) || it.model_label || it.model);
-  const img2imgNote = run.strength != null ? ` · img2img (${run.strength})` : (run.ref_image_url ? " · reference edit" : "");
-  metaEl.textContent = `${startedText} · ${run.size || "—"}${img2imgNote} · ${labels.join(" · ")}`;
+  metaEl.textContent = `${startedText} · ${run.size || "—"} · ${runModeOf(run)} · ${labels.join(", ")}`;
   info.append(promptEl, metaEl);
+  top.append(thumbs, info);
 
   const controls = document.createElement("div");
   controls.className = "run-controls";
   const toggle = document.createElement("span");
   toggle.className = "run-toggle";
   toggle.textContent = open ? "Hide ▾" : "Compare ▸";
+  const rightBtns = document.createElement("div");
+  rightBtns.style.cssText = "display:flex; gap:4px;";
+  const regenBtn = document.createElement("button");
+  regenBtn.type = "button";
+  regenBtn.className = "btn-ghost btn-sm btn-icon";
+  regenBtn.title = "Load parameters into form";
+  regenBtn.textContent = "↻";
+  regenBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    applyRegenerate(run);
+  });
   const delBtn = document.createElement("button");
   delBtn.type = "button";
-  delBtn.className = "btn-ghost";
-  delBtn.textContent = "Delete";
+  delBtn.className = "btn-danger btn-sm btn-icon";
+  delBtn.title = "Delete run";
+  delBtn.textContent = "×";
   delBtn.addEventListener("click", async (ev) => {
     ev.stopPropagation();
     const id = wrap.dataset.runId;
@@ -687,8 +1764,9 @@ function createRunCard(run, { open = false } = {}) {
     wrap.remove();
     updateResultsChrome();
   });
-  controls.append(toggle, delBtn);
-  summary.append(thumbs, info, controls);
+  rightBtns.append(regenBtn, delBtn);
+  controls.append(toggle, rightBtns);
+  summary.append(top, controls);
 
   summary.addEventListener("click", () => {
     const isOpen = wrap.classList.toggle("open");
@@ -696,9 +1774,7 @@ function createRunCard(run, { open = false } = {}) {
   });
 
   const cols = document.createElement("div");
-  const totalCols = (run.items || []).length + (run.ref_image_url || run.has_ref ? 1 : 0);
-  cols.className = "run-columns" + (totalCols >= 4 ? " cols-4" : totalCols === 3 ? " cols-3" : "");
-
+  cols.className = "run-columns";
   wrap.append(summary, cols);
   if (run.id) wrap.dataset.runId = run.id;
   return { wrap, thumbs, cols, delBtn };
@@ -721,13 +1797,22 @@ function resolveSize() {
   const h = Math.max(64, Math.min(2048, parseInt(els.customH.value, 10) || 512));
   return `${w}x${h}`;
 }
-let refDims = null;       // natural {w, h} of the loaded reference, once decoded
-let sizeTouched = false;  // set only by the user changing #size
-let prevSize = els.size.value; // last non-"match" size, restored when the reference goes away
+let refDims = null;
+let sizeTouched = false;
+let prevSize = els.size.value;
 els.size.addEventListener("change", () => {
   sizeTouched = true;
   if (els.size.value !== "match") prevSize = els.size.value;
   els.customSizeWrap.hidden = els.size.value !== "custom";
+  updateCurlPreview();
+});
+["customW", "customH", "variations"].forEach((id) => {
+  $(id).addEventListener("input", updateCurlPreview);
+  $(id).addEventListener("change", updateCurlPreview);
+});
+els.prompt.addEventListener("input", updateCurlPreview);
+document.querySelectorAll('input[name="model"]').forEach((cb) => {
+  cb.addEventListener("change", updateCurlPreview);
 });
 
 function syncMatchOption() {
@@ -761,7 +1846,7 @@ async function useImageAsInput(src, filename = "reference.png") {
     const blob = await resp.blob();
     const file = new File([blob], filename, { type: blob.type || "image/png" });
     setRefFile(file);
-    els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTab("edit");
     setStatus(els.progress, "Loaded image as reference input.", "info");
   } catch (e) {
     setStatus(els.progress, `Load image failed: ${e.message}`, "error");
@@ -830,45 +1915,92 @@ function buildCurlCommand(run, item) {
   return `curl -X POST ${base}/v1/images/generations \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify(payload, null, 2))}`;
 }
 
+// Live cURL dock
+function updateCurlPreview() {
+  const pre = $("curlPreview");
+  const ep = $("curlEndpoint");
+  if (!pre || !ep) return;
+  if (activeTab === "postprocess") {
+    ep.textContent = "/api/postprocess";
+    const opts = readPPOpts();
+    pre.textContent = `curl -X POST ${window.location.origin}/api/postprocess \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify({ b64_json: "<BASE64_PNG>", ...opts }, null, 2))}`;
+    return;
+  }
+  const selected = [...document.querySelectorAll('input[name="model"]:checked')].map((c) => c.value);
+  const model = selected[0] || "sd-flux3";
+  const overrides = readModelOverrides(model);
+  const prompt = els.prompt.value.trim() || "<your prompt>";
+  const size = resolveSize();
+  const hasRef = !!currentRefFile || activeTab === "edit";
+  const isEdit = hasRef && els.refMode.value === "edit";
+  const isImg2Img = hasRef && !isEdit;
+  ep.textContent = isEdit ? "/v1/images/edits" : isImg2Img ? "/sdapi/v1/img2img" : "/v1/images/generations";
+  const run = {
+    prompt,
+    size,
+    strength: isImg2Img ? parseFloat(els.refStrength.value) : null,
+    has_ref: isEdit,
+  };
+  const item = { model, size, ...overrides };
+  pre.textContent = buildCurlCommand(run, item);
+}
+$("curlToggle").addEventListener("click", (ev) => {
+  if (ev.target.closest("#curlCopyBtn")) return;
+  const open = $("curlDock").classList.toggle("open");
+  $("curlChevron").textContent = open ? "▾" : "▸";
+  $("curlToggleLabel").textContent = open ? "Hide curl" : "Show curl";
+});
+$("curlCopyBtn").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("curlPreview").textContent || "");
+    $("curlCopyBtn").textContent = "Copied!";
+    setTimeout(() => { $("curlCopyBtn").textContent = "Copy"; }, 1400);
+  } catch (e) {}
+});
+
 function attachCardButtons(card, getSrc, getRunAndItem) {
   const actions = document.createElement("div");
   actions.className = "card-actions";
+  const detBtn = document.createElement("button");
+  detBtn.type = "button";
+  detBtn.className = "btn-ghost btn-sm";
+  detBtn.textContent = "ⓘ Details";
+  detBtn.addEventListener("click", () => {
+    const { run, item } = getRunAndItem();
+    openDetailsModal(run, item, getSrc());
+  });
   const useBtn = document.createElement("button");
   useBtn.type = "button";
-  useBtn.className = "btn-ghost";
-  useBtn.textContent = "Use as input";
+  useBtn.className = "btn-ghost btn-sm";
+  useBtn.textContent = "Input";
+  useBtn.title = "Use as reference input";
   useBtn.disabled = !getSrc();
   useBtn.addEventListener("click", () => {
     const src = getSrc();
     if (src) useImageAsInput(src, `${getRunAndItem().item.model || "visus"}.png`);
   });
-
-  const copyBtn = document.createElement("button");
-  copyBtn.type = "button";
-  copyBtn.className = "btn-ghost";
-  copyBtn.textContent = "Copy cURL";
-  copyBtn.addEventListener("click", async () => {
-    const { run, item } = getRunAndItem();
-    const cmd = buildCurlCommand(run, item);
-    try {
-      await navigator.clipboard.writeText(cmd);
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => { copyBtn.textContent = "Copy cURL"; }, 1500);
-    } catch (e) {
-      setStatus(els.progress, "Copy failed: check browser permissions.", "error");
-    }
-  });
   const exportBtn = document.createElement("button");
   exportBtn.type = "button";
-  exportBtn.className = "btn-ghost";
+  exportBtn.className = "btn-ghost btn-sm";
   exportBtn.textContent = "Export…";
   exportBtn.disabled = !getSrc();
   exportBtn.addEventListener("click", () => {
     const src = getSrc();
     if (src) openExportDialog(src, getRunAndItem().item);
   });
-
-  actions.append(useBtn, copyBtn, exportBtn);
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn-ghost btn-sm";
+  copyBtn.textContent = "cURL";
+  copyBtn.addEventListener("click", async () => {
+    const { run, item } = getRunAndItem();
+    try {
+      await navigator.clipboard.writeText(buildCurlCommand(run, item));
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "cURL"; }, 1400);
+    } catch (e) {}
+  });
+  actions.append(detBtn, useBtn, exportBtn, copyBtn);
   card.appendChild(actions);
   return { useBtn, copyBtn, exportBtn };
 }
@@ -878,7 +2010,9 @@ function addColumnCard(cols, thumbs, item, pendingText = null, run = null, label
   card.className = "card";
   const title = document.createElement("p");
   title.className = "card-title";
-  title.textContent = (modelLabel(item.model) || item.model_label || item.model) + labelSuffix;
+  const nameSpan = document.createElement("span");
+  nameSpan.textContent = (modelLabel(item.model) || item.model_label || item.model) + labelSuffix;
+  title.appendChild(nameSpan);
   card.appendChild(title);
 
   const figure = document.createElement("figure");
@@ -912,7 +2046,7 @@ function addColumnCard(cols, thumbs, item, pendingText = null, run = null, label
     ["Duration", item.duration_s != null ? fmtDur(item.duration_s) : "0.0s"],
     ["Steps", item.steps != null ? String(item.steps) : "—"],
     ["Seed", item.seed != null && item.seed !== "" ? String(item.seed) : "—"],
-    ["Peak memory", item.peak_mb ? `${Math.round(item.peak_mb)} MB` : "—"],
+    ["Peak mem", item.peak_mb ? `${Math.round(item.peak_mb)} MB` : "—"],
     ...buildConfigPairs(item),
   ]);
   const liveItem = { ...item };
@@ -961,12 +2095,8 @@ function addReferenceCard(cols, thumbs, refUrl, strength) {
 
 function renderSavedRun(run, open = false) {
   const { wrap, thumbs, cols } = createRunCard(run, { open });
-  if (run.ref_image_url) {
-    addReferenceCard(cols, thumbs, run.ref_image_url, run.strength);
-  }
-  for (const item of (run.items || [])) {
-    addColumnCard(cols, thumbs, item, null, run);
-  }
+  if (run.ref_image_url) addReferenceCard(cols, thumbs, run.ref_image_url, run.strength);
+  for (const item of (run.items || [])) addColumnCard(cols, thumbs, item, null, run);
   els.grid.appendChild(wrap);
 }
 
@@ -975,12 +2105,115 @@ async function loadHistory() {
     const data = await (await fetch("/api/history")).json();
     const items = data.items || [];
     for (let i = 0; i < items.length; i++) renderSavedRun(items[i], i === 0);
-    updateResultsChrome();
-  } catch (e) {
-    // Non-fatal: history endpoint may be unavailable during proxy restart
+    applyOutputFilters();
+  } catch (e) {}
+}
+
+// Presets
+async function loadPresets() {
+  try {
+    const data = await (await fetch("/api/presets")).json();
+    renderPresets(data.items || []);
+  } catch (e) {}
+}
+
+function renderPresets(items) {
+  $("presetsCount").textContent = String(items.length);
+  const list = $("presetsList");
+  list.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-mini";
+    empty.innerHTML = "No presets saved yet. Configure a prompt &amp; model, then click <strong>+</strong> or <strong>Save as preset</strong>.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const p of items) {
+    const card = document.createElement("div");
+    card.className = "preset-item";
+    const top = document.createElement("div");
+    top.className = "preset-top";
+    const name = document.createElement("span");
+    name.className = "preset-name";
+    name.textContent = p.name;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-danger btn-sm btn-icon";
+    del.textContent = "×";
+    del.title = "Delete preset";
+    del.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      try {
+        await fetch(`/api/presets/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+        loadPresets();
+      } catch (e) {}
+    });
+    top.append(name, del);
+    const meta = document.createElement("div");
+    meta.className = "preset-meta";
+    meta.textContent = `${p.size || "512x512"} · ${(p.models || []).map(modelLabel).join(", ") || "no models"}`;
+    card.append(top, meta);
+    card.addEventListener("click", () => {
+      if (p.prompt != null) els.prompt.value = p.prompt;
+      if (p.size && [...els.size.options].some((o) => o.value === p.size)) {
+        els.size.value = p.size;
+        els.customSizeWrap.hidden = true;
+      }
+      if (p.variations) els.variations.value = String(p.variations);
+      if (Array.isArray(p.models) && p.models.length) {
+        document.querySelectorAll('input[name="model"]').forEach((cb) => {
+          cb.checked = p.models.includes(cb.value);
+        });
+      }
+      if (p.overrides && typeof p.overrides === "object") {
+        for (const [m, ov] of Object.entries(p.overrides)) {
+          for (const [k, v] of Object.entries(ov || {})) {
+            const el = $(`cfg-${m}-${k}`);
+            if (el) el.value = String(v);
+          }
+        }
+      }
+      setTab("generate");
+      updateCurlPreview();
+      setStatus(els.progress, `Applied preset "${p.name}".`, "info");
+    });
+    list.appendChild(card);
   }
 }
 
+async function promptSavePreset() {
+  const name = prompt("Preset name:", els.prompt.value.trim().slice(0, 32) || "My preset");
+  if (!name || !name.trim()) return;
+  const models = [...document.querySelectorAll('input[name="model"]:checked')].map((c) => c.value);
+  const overrides = {};
+  for (const m of models) {
+    const ov = readModelOverrides(m);
+    if (Object.keys(ov).length) overrides[m] = ov;
+  }
+  try {
+    const resp = await fetch("/api/presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: name.trim(),
+        prompt: els.prompt.value,
+        models,
+        size: resolveSize(),
+        variations: parseInt(els.variations.value, 10) || 1,
+        overrides,
+      }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    await loadPresets();
+    setStatus(els.progress, `Saved preset "${name.trim()}".`, "info");
+  } catch (e) {
+    setStatus(els.progress, `Save preset failed: ${e.message}`, "error");
+  }
+}
+$("savePresetBtn").addEventListener("click", promptSavePreset);
+$("savePresetBtnTop").addEventListener("click", promptSavePreset);
+
+// Model overrides
 function readModelOverrides(model) {
   const overrides = {};
   const box = document.querySelector(`details.model-settings[data-model="${model}"]`);
@@ -1000,6 +2233,7 @@ function readModelOverrides(model) {
   return overrides;
 }
 
+// Reference Image
 let currentRefFile = null;
 let currentRefObjectUrl = null;
 
@@ -1011,6 +2245,8 @@ function updateRefControls() {
   els.clearRef.hidden = !hasFile;
   els.refStrengthWrap.hidden = !hasFile || isEdit;
   els.refNote.hidden = !hasFile || !isEdit;
+  els.refSection.hidden = !(activeTab === "edit" || hasFile);
+  updateCurlPreview();
 }
 
 function setRefFile(file) {
@@ -1026,10 +2262,11 @@ function setRefFile(file) {
     const loadedFile = currentRefFile;
     const probe = new Image();
     probe.onload = () => {
-      if (currentRefFile !== loadedFile) return; // replaced or cleared meanwhile
+      if (currentRefFile !== loadedFile) return;
       refDims = { w: probe.naturalWidth, h: probe.naturalHeight };
       if (!refDims.w || !refDims.h) refDims = null;
       syncMatchOption();
+      updateCurlPreview();
     };
     probe.onerror = () => { if (currentRefFile === loadedFile) syncMatchOption(); };
     probe.src = currentRefObjectUrl;
@@ -1044,7 +2281,10 @@ function setRefFile(file) {
 els.refImage.addEventListener("change", () => setRefFile(els.refImage.files[0] || null));
 els.refMode.addEventListener("change", updateRefControls);
 els.clearRef.addEventListener("click", () => setRefFile(null));
-els.refStrength.addEventListener("input", () => { els.refStrengthOut.textContent = Number(els.refStrength.value).toFixed(2); });
+els.refStrength.addEventListener("input", () => {
+  els.refStrengthOut.textContent = Number(els.refStrength.value).toFixed(2);
+  updateCurlPreview();
+});
 els.refPreview.addEventListener("click", () => {
   if (els.refPreview.src) openLightbox(els.refPreview.src, "Reference image", currentRefFile?.name || "");
 });
@@ -1102,11 +2342,9 @@ async function generateRun(selected, prompt, size, variations = 1) {
   const { wrap, thumbs, cols, delBtn } = createRunCard(runStub, { open: true });
   delBtn.disabled = true;
   els.grid.prepend(wrap);
-  updateResultsChrome();
+  applyOutputFilters();
 
-  if (refB64) {
-    addReferenceCard(cols, thumbs, "data:image/png;base64," + refB64, strength);
-  }
+  if (refB64) addReferenceCard(cols, thumbs, "data:image/png;base64," + refB64, strength);
 
   const slots = [];
   for (const model of selected) {
@@ -1117,12 +2355,8 @@ async function generateRun(selected, prompt, size, variations = 1) {
       const slotOverrides = { ...overrides };
       if (Number.isFinite(overrides.seed) && overrides.seed >= 0) slotOverrides.seed = overrides.seed + (v - 1);
       const slot = addColumnCard(cols, thumbs, {
-        model,
-        size,
-        steps: effectiveSteps,
-        seed: slotOverrides.seed,
-        ...slotOverrides,
-      }, `Waiting…`, runStub, suffix);
+        model, size, steps: effectiveSteps, seed: slotOverrides.seed, ...slotOverrides,
+      }, "Waiting…", runStub, suffix);
       slots.push({ model, overrides: slotOverrides, effectiveSteps, ...slot });
     }
   }
@@ -1153,9 +2387,7 @@ async function generateRun(selected, prompt, size, variations = 1) {
       let finalSeed = overrides.seed != null ? String(overrides.seed) : "—";
 
       if (refFile && refMode === "edit") {
-        if (model === "sd-zimage") {
-          throw new Error("Z-Image Turbo does not support reference-edit mode (use img2img instead)");
-        }
+        if (model === "sd-zimage") throw new Error("Z-Image Turbo does not support reference-edit mode (use img2img instead)");
         const fd = new FormData();
         fd.append("image[]", refFile, refFile.name || "input.png");
         fd.append("model", model);
@@ -1178,24 +2410,19 @@ async function generateRun(selected, prompt, size, variations = 1) {
         if (!refB64) throw new Error("could not read reference image");
         const modelStrength = Number.isFinite(overrides.strength) ? overrides.strength : (Number.isFinite(strength) ? strength : 0.50);
         const payload = {
-          model,
-          init_images: [refB64],
-          prompt,
+          model, init_images: [refB64], prompt,
           negative_prompt: overrides.negative_prompt || "",
           denoising_strength: modelStrength,
           steps: overrides.steps ?? stepsMap[model] ?? 4,
           cfg_scale: overrides.cfg_scale ?? 1.0,
           seed: overrides.seed ?? -1,
-          width,
-          height,
+          width, height,
         };
         if (overrides.sampling_method) payload.sampler_name = overrides.sampling_method;
         if (overrides.scheduler) payload.scheduler = overrides.scheduler;
         const resp = await fetch("/sdapi/v1/img2img", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: ctrl.signal,
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload), signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1209,10 +2436,8 @@ async function generateRun(selected, prompt, size, variations = 1) {
         } catch (e) {}
       } else {
         const resp = await fetch("/v1/images/generations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }),
-          signal: ctrl.signal,
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, prompt, size, n: 1, ...overrides }), signal: ctrl.signal,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error((data.error && (data.error.message || (typeof data.error === "string" ? data.error : ""))) || `HTTP ${resp.status}`);
@@ -1250,18 +2475,12 @@ async function generateRun(selected, prompt, size, variations = 1) {
       rows[3].textContent = peakMb ? `${Math.round(peakMb)} MB` : "—";
 
       const saveResp = await fetch("/api/history", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          run_id: runId,
-          created_at: started.toISOString(),
-          prompt,
-          strength,
+          run_id: runId, created_at: started.toISOString(), prompt, strength,
           ref_b64_json: runId ? null : refB64,
           negative_prompt: overrides.negative_prompt || "",
-          model,
-          model_label: modelLabel(model),
-          size,
+          model, model_label: modelLabel(model), size,
           steps: parseInt(finalSteps, 10) || effectiveSteps,
           cfg_scale: overrides.cfg_scale ?? null,
           seed: finalSeed !== "—" ? finalSeed : null,
@@ -1309,8 +2528,7 @@ els.prune.addEventListener("click", async () => {
   els.prune.disabled = true;
   try {
     const resp = await fetch("/api/history/prune", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ max_runs: maxRuns }),
     });
     const res = await resp.json();
@@ -1362,84 +2580,136 @@ els.form.addEventListener("submit", async (ev) => {
   pollStatus();
 });
 
+// Standalone Post-Process Tab
+let ppSourceB64 = null;
+let ppSourceName = "visus-export";
+function readPPOpts() {
+  const opts = {
+    format: $("ppFormat").value,
+    quality: parseInt($("ppQuality").value, 10) || 85,
+    upscale: parseInt($("ppUpscale").value, 10) || 1,
+    remove_bg: $("ppRemoveBg").checked,
+    strip_metadata: $("ppStripMeta").checked,
+  };
+  const w = parseInt($("ppW").value, 10);
+  const h = parseInt($("ppH").value, 10);
+  if (Number.isFinite(w) && w > 0) opts.width = w;
+  if (Number.isFinite(h) && h > 0) opts.height = h;
+  return opts;
+}
+["ppFormat", "ppQuality", "ppUpscale", "ppW", "ppH", "ppRemoveBg", "ppStripMeta"].forEach((id) => {
+  $(id).addEventListener("change", updateCurlPreview);
+  $(id).addEventListener("input", updateCurlPreview);
+});
+$("ppFile").addEventListener("change", async () => {
+  const f = $("ppFile").files[0];
+  if (!f) return;
+  ppSourceB64 = await fileToBase64(f);
+  ppSourceName = (f.name || "visus-export").replace(/\.[^.]+$/, "");
+  $("ppImg").src = `data:${f.type || "image/png"};base64,${ppSourceB64}`;
+  $("ppImg").hidden = false;
+  $("ppEmpty").hidden = true;
+  $("ppApply").disabled = false;
+  $("ppPack").disabled = false;
+  setStatus($("ppInfo"), `Loaded ${f.name} — choose options and click Apply.`, "info");
+});
+$("ppApply").addEventListener("click", async () => {
+  if (!ppSourceB64) return;
+  $("ppApply").disabled = true;
+  setStatus($("ppInfo"), "Processing…", "running");
+  try {
+    const resp = await fetch("/api/postprocess", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ b64_json: ppSourceB64, ...readPPOpts() }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
+    const outSrc = `data:${data.content_type};base64,${data.b64_json}`;
+    $("ppImg").src = outSrc;
+    $("ppDownload").href = outSrc;
+    const ext = data.format === "jpeg" ? "jpg" : data.format;
+    $("ppDownload").download = `${ppSourceName}.${ext}`;
+    $("ppDownload").hidden = false;
+    setStatus($("ppInfo"), `${data.width}×${data.height} · ${data.format.toUpperCase()} · ${(data.bytes / 1024).toFixed(1)} KB`, "info");
+  } catch (e) {
+    setStatus($("ppInfo"), `Post-process failed: ${e.message}`, "error");
+  } finally {
+    $("ppApply").disabled = false;
+  }
+});
+$("ppPack").addEventListener("click", async () => {
+  if (!ppSourceB64) return;
+  $("ppPack").disabled = true;
+  try {
+    const resp = await fetch("/api/export-pack?zip=1", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ b64_json: ppSourceB64, remove_bg: $("ppRemoveBg").checked, strip_metadata: $("ppStripMeta").checked, zip: true }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${ppSourceName}-pack.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatus($("ppInfo"), `Downloaded pack (${(blob.size / 1024).toFixed(1)} KB zip).`, "info");
+  } catch (e) {
+    setStatus($("ppInfo"), `Pack failed: ${e.message}`, "error");
+  } finally {
+    $("ppPack").disabled = false;
+  }
+});
+
+// Lightbox
 const lb = {
   dlg: $("lightbox"), stage: $("lbStage"), img: $("lbImg"),
   title: $("lbTitle"), sub: $("lbSub"), zoomLabel: $("lbZoomLabel"),
   download: $("lbDownload"),
   scale: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 0, moved: false,
 };
-
 function applyLightboxTransform() {
   lb.img.style.transform = `translate(${lb.x}px, ${lb.y}px) scale(${lb.scale})`;
   lb.stage.classList.toggle("zoomed", lb.scale > 1.01);
   lb.zoomLabel.textContent = lb.scale <= 1.01 ? "Fit" : `${Math.round(lb.scale * 100)}%`;
 }
-
-function resetLightboxZoom() {
-  lb.scale = 1; lb.x = 0; lb.y = 0;
-  applyLightboxTransform();
-}
-
+function resetLightboxZoom() { lb.scale = 1; lb.x = 0; lb.y = 0; applyLightboxTransform(); }
 function setLightboxZoom(nextScale) {
   lb.scale = Math.min(6, Math.max(1, nextScale));
   if (lb.scale === 1) { lb.x = 0; lb.y = 0; }
   applyLightboxTransform();
 }
-
 function openLightbox(src, title, sub) {
-  lb.img.src = src;
-  lb.img.alt = title || "";
-  lb.title.textContent = title || "";
-  lb.sub.textContent = sub || "";
-  lb.download.href = src;
-  resetLightboxZoom();
-  lb.dlg.showModal();
+  lb.img.src = src; lb.img.alt = title || "";
+  lb.title.textContent = title || ""; lb.sub.textContent = sub || "";
+  lb.download.href = src; resetLightboxZoom(); lb.dlg.showModal();
 }
-
 $("lbZoomIn").addEventListener("click", () => setLightboxZoom(lb.scale * 1.4));
 $("lbZoomOut").addEventListener("click", () => setLightboxZoom(lb.scale / 1.4));
 $("lbReset").addEventListener("click", resetLightboxZoom);
 $("lbClose").addEventListener("click", () => lb.dlg.close());
-
 lb.stage.addEventListener("wheel", (ev) => {
   ev.preventDefault();
-  const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
-  setLightboxZoom(lb.scale * factor);
+  setLightboxZoom(lb.scale * (ev.deltaY < 0 ? 1.15 : 1 / 1.15));
 }, { passive: false });
-
 lb.stage.addEventListener("pointerdown", (ev) => {
-  if (ev.target === lb.stage && lb.scale <= 1.01) {
-    lb.moved = false;
-    return;
-  }
-  lb.dragging = true;
-  lb.moved = false;
-  lb.startX = ev.clientX - lb.x;
-  lb.startY = ev.clientY - lb.y;
-  lb.stage.classList.add("dragging");
-  lb.stage.setPointerCapture(ev.pointerId);
+  if (ev.target === lb.stage && lb.scale <= 1.01) { lb.moved = false; return; }
+  lb.dragging = true; lb.moved = false;
+  lb.startX = ev.clientX - lb.x; lb.startY = ev.clientY - lb.y;
+  lb.stage.classList.add("dragging"); lb.stage.setPointerCapture(ev.pointerId);
 });
-
 lb.stage.addEventListener("pointermove", (ev) => {
   if (!lb.dragging || lb.scale <= 1.01) return;
-  const dx = ev.clientX - lb.startX;
-  const dy = ev.clientY - lb.startY;
+  const dx = ev.clientX - lb.startX, dy = ev.clientY - lb.startY;
   if (Math.hypot(dx - lb.x, dy - lb.y) > 3) lb.moved = true;
-  lb.x = dx; lb.y = dy;
-  applyLightboxTransform();
+  lb.x = dx; lb.y = dy; applyLightboxTransform();
+});
+lb.stage.addEventListener("pointerup", () => {
+  if (lb.dragging) { lb.dragging = false; lb.stage.classList.remove("dragging"); }
+  if (!lb.moved) { if (lb.scale <= 1.01) setLightboxZoom(2); else resetLightboxZoom(); }
 });
 
-lb.stage.addEventListener("pointerup", (ev) => {
-  if (lb.dragging) {
-    lb.dragging = false;
-    lb.stage.classList.remove("dragging");
-  }
-  if (!lb.moved) {
-    if (lb.scale <= 1.01) setLightboxZoom(2);
-    else resetLightboxZoom();
-  }
-});
-
+// Export Dialog
 const exp = {
   dlg: $("exportDialog"), img: $("expImg"), info: $("expInfo"),
   format: $("expFormat"), quality: $("expQuality"), upscale: $("expUpscale"),
@@ -1447,7 +2717,6 @@ const exp = {
   apply: $("expApply"), download: $("expDownload"), curl: $("expCurl"),
   sourceSrc: null, sourceName: "visus-prod",
 };
-
 function readExportOpts() {
   const opts = {
     format: exp.format.value,
@@ -1456,120 +2725,86 @@ function readExportOpts() {
     remove_bg: exp.removeBg.checked,
     strip_metadata: exp.stripMeta.checked,
   };
-  const w = parseInt(exp.w.value, 10);
-  const h = parseInt(exp.h.value, 10);
+  const w = parseInt(exp.w.value, 10), h = parseInt(exp.h.value, 10);
   if (Number.isFinite(w) && w > 0) opts.width = w;
   if (Number.isFinite(h) && h > 0) opts.height = h;
   return opts;
 }
-
 async function runExportPreview() {
   if (!exp.sourceSrc) return;
-  exp.apply.disabled = true;
-  exp.apply.textContent = "Processing…";
+  exp.apply.disabled = true; exp.apply.textContent = "Processing…";
   setStatus(exp.info, "Running post-process…", "running");
   try {
-    const opts = readExportOpts();
-    const payload = { ...opts };
-    if (exp.sourceSrc.startsWith("/api/history/")) {
-      payload.image_url = exp.sourceSrc;
-    } else if (exp.sourceSrc.startsWith("data:")) {
-      payload.b64_json = exp.sourceSrc;
-    } else {
-      const blob = await (await fetch(exp.sourceSrc)).blob();
-      payload.b64_json = await fileToBase64(blob);
-    }
+    const payload = { ...readExportOpts() };
+    if (exp.sourceSrc.startsWith("/api/history/")) payload.image_url = exp.sourceSrc;
+    else if (exp.sourceSrc.startsWith("data:")) payload.b64_json = exp.sourceSrc;
+    else payload.b64_json = await fileToBase64(await (await fetch(exp.sourceSrc)).blob());
     const resp = await fetch("/api/postprocess", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error((data.error && data.error.message) || `HTTP ${resp.status}`);
     const outSrc = `data:${data.content_type};base64,${data.b64_json}`;
-    exp.img.src = outSrc;
-    exp.download.href = outSrc;
-    const ext = data.format === "jpeg" ? "jpg" : data.format;
-    exp.download.download = `${exp.sourceName}.${ext}`;
-    const kb = (data.bytes / 1024).toFixed(1);
-    const dims = data.width && data.height ? `${data.width}×${data.height} · ` : "";
-    setStatus(exp.info, `${dims}${data.format.toUpperCase()} · ${kb} KB`, "info");
+    exp.img.src = outSrc; exp.download.href = outSrc;
+    exp.download.download = `${exp.sourceName}.${data.format === "jpeg" ? "jpg" : data.format}`;
+    setStatus(exp.info, `${data.width}×${data.height} · ${data.format.toUpperCase()} · ${(data.bytes / 1024).toFixed(1)} KB`, "info");
   } catch (e) {
     setStatus(exp.info, `Export failed: ${e.message}`, "error");
   } finally {
-    exp.apply.disabled = false;
-    exp.apply.textContent = "Apply";
+    exp.apply.disabled = false; exp.apply.textContent = "Apply";
   }
 }
-
 function openExportDialog(src, item) {
   exp.sourceSrc = src;
   exp.sourceName = (item && item.model) ? `${item.model}-prod` : "visus-prod";
-  exp.img.src = src;
-  exp.download.href = src;
-  exp.download.download = `${exp.sourceName}.png`;
+  exp.img.src = src; exp.download.href = src; exp.download.download = `${exp.sourceName}.png`;
   setStatus(exp.info, "Click Apply to run export, upscale and background removal.", "info");
   exp.dlg.showModal();
 }
-
 $("expClose").addEventListener("click", () => exp.dlg.close());
 exp.apply.addEventListener("click", runExportPreview);
 $("expPack").addEventListener("click", async () => {
   if (!exp.sourceSrc) return;
   const btn = $("expPack");
-  btn.disabled = true;
-  btn.textContent = "Packing…";
+  btn.disabled = true; btn.textContent = "Packing…";
   try {
-    const payload = {
-      remove_bg: exp.removeBg.checked,
-      strip_metadata: exp.stripMeta.checked,
-      zip: true,
-    };
-    if (exp.sourceSrc.startsWith("/api/history/")) {
-      payload.image_url = exp.sourceSrc;
-    } else if (exp.sourceSrc.startsWith("data:")) {
-      payload.b64_json = exp.sourceSrc;
-    } else {
-      const blob = await (await fetch(exp.sourceSrc)).blob();
-      payload.b64_json = await fileToBase64(blob);
-    }
+    const payload = { remove_bg: exp.removeBg.checked, strip_metadata: exp.stripMeta.checked, zip: true };
+    if (exp.sourceSrc.startsWith("/api/history/")) payload.image_url = exp.sourceSrc;
+    else if (exp.sourceSrc.startsWith("data:")) payload.b64_json = exp.sourceSrc;
+    else payload.b64_json = await fileToBase64(await (await fetch(exp.sourceSrc)).blob());
     const resp = await fetch("/api/export-pack?zip=1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error((err.error && err.error.message) || `HTTP ${resp.status}`);
-    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const zipBlob = await resp.blob();
     const url = URL.createObjectURL(zipBlob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `${exp.sourceName}-pack.zip`;
-    a.click();
+    a.href = url; a.download = `${exp.sourceName}-pack.zip`; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(exp.info, `Exported pack (${(zipBlob.size / 1024).toFixed(1)} KB zip: OG, Square, Thumb, Story)`, "info");
+    setStatus(exp.info, `Exported pack (${(zipBlob.size / 1024).toFixed(1)} KB zip)`, "info");
   } catch (e) {
     setStatus(exp.info, `Pack failed: ${e.message}`, "error");
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Download pack (.zip)";
+    btn.disabled = false; btn.textContent = "Pack (.zip)";
   }
 });
 exp.curl.addEventListener("click", async () => {
-  const opts = readExportOpts();
   const body = exp.sourceSrc && exp.sourceSrc.startsWith("/api/history/")
-    ? { image_url: exp.sourceSrc, ...opts }
-    : { b64_json: "<BASE64_PNG>", ...opts };
+    ? { image_url: exp.sourceSrc, ...readExportOpts() }
+    : { b64_json: "<BASE64_PNG>", ...readExportOpts() };
   const cmd = `curl -X POST ${window.location.origin}/api/postprocess \\\n  -H 'Content-Type: application/json' \\\n  -d ${shellEscapeSingle(JSON.stringify(body, null, 2))}`;
   try {
     await navigator.clipboard.writeText(cmd);
     exp.curl.textContent = "Copied!";
-    setTimeout(() => { exp.curl.textContent = "Copy API cURL"; }, 1500);
+    setTimeout(() => { exp.curl.textContent = "Copy cURL"; }, 1400);
   } catch (e) {}
 });
 
+// Boot
+updateCurlPreview();
+loadPresets();
 loadHistory();
 </script>
 </body>

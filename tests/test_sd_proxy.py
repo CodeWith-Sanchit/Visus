@@ -216,6 +216,10 @@ def test_status_payload_and_ui_routes_never_spawn():
         h = _handler("/")
         h.do_GET()
         assert b"<title>Visus" in h.wfile.getvalue()
+        h_logo = _handler("/logo.jpg")
+        h_logo.do_GET()
+        assert h_logo.wfile.getvalue().startswith(b"HTTP/1.1 200")
+        assert b"Content-Type: image/jpeg" in h_logo.wfile.getvalue()
         h2 = _handler("/api/status")
         h2.do_GET()
         body = h2.wfile.getvalue().split(b"\r\n\r\n", 1)[1]
@@ -721,6 +725,56 @@ def test_ui_match_reference_size():
             assert 64 <= side <= 2048 and side % 16 == 0, sz
 
 
+def test_presets_crud_and_profile_availability():
+    _reset()
+    payload = m.status_payload()
+    for name, p in payload["profiles"].items():
+        assert isinstance(p["available"], bool), name
+        assert isinstance(p["files"], list) and len(p["files"]) == 3, name
+        assert p["license"], name
+        assert isinstance(p["supports_edit"], bool), name
+    assert payload["profiles"]["sd-zimage"]["supports_edit"] is False
+
+    orig_presets = m.PRESETS_FILE
+    with tempfile.TemporaryDirectory() as tmp:
+        m.PRESETS_FILE = os.path.join(tmp, "presets.json")
+        try:
+            body = json.dumps({
+                "name": "Product shot",
+                "prompt": "matte mug",
+                "models": ["sd-flux3"],
+                "size": "768x768",
+                "variations": 2,
+                "overrides": {"sd-flux3": {"steps": 12}},
+            }).encode()
+            h_post = _handler("/api/presets")
+            h_post.command = "POST"
+            h_post.headers = {"Content-Length": str(len(body))}
+            h_post.rfile = io.BytesIO(body)
+            h_post.do_POST()
+            raw_post = h_post.wfile.getvalue()
+            assert raw_post.startswith(b"HTTP/1.1 201")
+            created = json.loads(raw_post.split(b"\r\n\r\n", 1)[1])
+            pid = created["id"]
+            assert created["name"] == "Product shot"
+
+            h_get = _handler("/api/presets")
+            h_get.do_GET()
+            listed = json.loads(h_get.wfile.getvalue().split(b"\r\n\r\n", 1)[1])["items"]
+            assert len(listed) == 1 and listed[0]["id"] == pid
+
+            h_del = _handler(f"/api/presets/{pid}")
+            h_del.command = "DELETE"
+            h_del.do_DELETE()
+            assert h_del.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+            h_get2 = _handler("/api/presets")
+            h_get2.do_GET()
+            assert json.loads(h_get2.wfile.getvalue().split(b"\r\n\r\n", 1)[1])["items"] == []
+        finally:
+            m.PRESETS_FILE = orig_presets
+
+
 if __name__ == "__main__":
     for test in (
         test_stop_child_kills_and_rewaits,
@@ -745,6 +799,7 @@ if __name__ == "__main__":
         test_status_features_and_bg_removal_unavailable,
         test_env_int_ports,
         test_ui_match_reference_size,
+        test_presets_crud_and_profile_availability,
     ):
         test()
         print(f"PASS {test.__name__}")
