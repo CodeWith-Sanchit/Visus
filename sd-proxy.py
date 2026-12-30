@@ -940,6 +940,25 @@ def _remove_ticket_locked(ticket):
             break
 
 
+def missing_model_files(profile):
+    """Return list of missing model file paths (relative to BASE_DIR) for a profile."""
+    cmd = PROFILES.get(profile) or []
+    missing = []
+    for flag in ("--diffusion-model", "--llm", "--vae"):
+        if flag not in cmd:
+            continue
+        idx = cmd.index(flag) + 1
+        if idx >= len(cmd):
+            continue
+        full = cmd[idx]
+        if not os.path.isfile(full):
+            try:
+                missing.append(os.path.relpath(full, BASE_DIR))
+            except ValueError:
+                missing.append(os.path.basename(full))
+    return missing
+
+
 def _acquire_child(model=None, timeout=None, count_inflight=True):
     """Ensure sd-server is running with the requested profile.
 
@@ -1048,6 +1067,18 @@ def _acquire_child(model=None, timeout=None, count_inflight=True):
                     )
                 cond.wait(timeout=min(remaining, 0.5))
                 continue
+
+            # Check required model files exist before stopping an active engine or spawning.
+            missing = missing_model_files(target)
+            if missing:
+                _remove_ticket_locked(ticket)
+                cond.notify_all()
+                return (
+                    False,
+                    503,
+                    f"missing model file(s) for {target}: {', '.join(missing)}. "
+                    f"Download them with: python3 installer/download_models.py --model {target}",
+                )
 
             # Claim the transition and release the lock before stopping/spawning.
             _remove_ticket_locked(ticket)

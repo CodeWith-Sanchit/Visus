@@ -107,8 +107,10 @@ def test_ensure_child_readiness_timeout_stops_and_fails():
     real_time = time.time
     orig_popen = m.subprocess.Popen
     orig_conn = m.http.client.HTTPConnection
+    orig_missing = m.missing_model_files
     m.subprocess.Popen = lambda *a, **k: mock_child
     m.http.client.HTTPConnection = FailingConn
+    m.missing_model_files = lambda p: []
     time.time = fake_time
     try:
         result = m.ensure_child()  # holds the lock; calls stop_child() inside
@@ -116,6 +118,7 @@ def test_ensure_child_readiness_timeout_stops_and_fails():
         time.time = real_time
         m.subprocess.Popen = orig_popen
         m.http.client.HTTPConnection = orig_conn
+        m.missing_model_files = orig_missing
     assert result is False
     assert mock_child.terminate_calls == 1
     assert m.proc is None
@@ -174,13 +177,16 @@ def test_ensure_child_switches_profile():
 
     orig_popen = m.subprocess.Popen
     orig_conn = m.http.client.HTTPConnection
+    orig_missing = m.missing_model_files
     m.subprocess.Popen = fake_popen
     m.http.client.HTTPConnection = OkConn
+    m.missing_model_files = lambda p: []
     try:
         assert m.ensure_child("sd-zimage") is True
     finally:
         m.subprocess.Popen = orig_popen
         m.http.client.HTTPConnection = orig_conn
+        m.missing_model_files = orig_missing
     assert old.terminate_calls == 1
     assert m.current_profile == "sd-zimage"
     assert m.proc is not None and m.proc.alive
@@ -811,8 +817,10 @@ def test_switch_waits_for_running_job_and_v1_models_stays_safe():
 
     orig_popen = m.subprocess.Popen
     orig_conn = m.http.client.HTTPConnection
+    orig_missing = m.missing_model_files
     m.subprocess.Popen = fake_popen
     m.http.client.HTTPConnection = OkConn
+    m.missing_model_files = lambda p: []
     try:
         m.proc = flux_proc
         m.current_profile = "sd-flux3"
@@ -852,6 +860,7 @@ def test_switch_waits_for_running_job_and_v1_models_stays_safe():
     finally:
         m.subprocess.Popen = orig_popen
         m.http.client.HTTPConnection = orig_conn
+        m.missing_model_files = orig_missing
 
 
 def test_two_concurrent_same_model_requests():
@@ -950,8 +959,10 @@ def test_startup_does_not_block_status_and_failure_cleans_up():
 
     orig_popen = m.subprocess.Popen
     orig_conn = m.http.client.HTTPConnection
+    orig_missing = m.missing_model_files
     m.subprocess.Popen = fake_popen
     m.http.client.HTTPConnection = FailingConn
+    m.missing_model_files = lambda p: []
     result = {}
     try:
         def starter():
@@ -980,6 +991,7 @@ def test_startup_does_not_block_status_and_failure_cleans_up():
     finally:
         m.subprocess.Popen = orig_popen
         m.http.client.HTTPConnection = orig_conn
+        m.missing_model_files = orig_missing
 
 
 def test_network_security_host_auth_origin_and_body_limit():
@@ -1064,6 +1076,19 @@ def test_network_security_host_auth_origin_and_body_limit():
         m.MAX_BODY_BYTES = orig_limit
 
 
+def test_missing_model_files_error_names_download_command():
+    _reset()
+    orig_missing = m.missing_model_files
+    m.missing_model_files = lambda p: ["models/diffusion_models/z_image_turbo-Q8_0.gguf"]
+    try:
+        ok, code, err = m._acquire_child("sd-zimage", timeout=1, count_inflight=True)
+        assert ok is False and code == 503
+        assert "python3 installer/download_models.py --model sd-zimage" in err
+        assert m.in_flight == 0
+    finally:
+        m.missing_model_files = orig_missing
+
+
 def test_presets_crud_and_profile_availability():
     _reset()
     payload = m.status_payload()
@@ -1146,6 +1171,7 @@ if __name__ == "__main__":
         test_forced_unload_during_job_stops_child,
         test_startup_does_not_block_status_and_failure_cleans_up,
         test_network_security_host_auth_origin_and_body_limit,
+        test_missing_model_files_error_names_download_command,
         test_presets_crud_and_profile_availability,
     ):
         test()
