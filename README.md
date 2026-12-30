@@ -1,87 +1,125 @@
 # Visus
 
 [![Website](https://img.shields.io/badge/website-visus.sanchitgupta.com-58a6ff)](https://visus.sanchitgupta.com/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-On-demand local image generation for the Bifrost gateway, on the Mac mini.
-(Sibling of [Sonus](https://github.com/guptasanchit90/sonus) for audio —
+On-demand local image generation via [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp),
+behind a tiny Python stdlib proxy (~15 MB idle) with an OpenAI-compatible API,
+built-in browser studio, and MCP server.
+(Sibling of [Sonus](https://github.com/CodeWith-Sanchit/sonus) for audio —
 Latin *visus* = sight.)
 
-Visus exists because Ollama removed its image-generation runner in
-v0.32.6 (Aug 2026): the FLUX.2-klein models still list in Ollama, but every
-API/CLI call fails with *"image generation models are not currently
-supported"*. Visus runs the same model family via stable-diffusion.cpp
-instead, behind a tiny proxy that keeps the mini at ~15 MB when idle.
-
 **No daemon, no autostart.** Visus runs only while you keep it started
-with `start.sh` (or `visus.py start`); `stop.sh` kills it and frees all memory. A reboot leaves
-it stopped until you start it again.
+with `./start.sh` (or `python3 visus.py start`); `./stop.sh` kills it and
+frees all memory. A reboot leaves it stopped until you start it again.
 
-## How it fits together
+## Quick start
+
+```sh
+git clone https://github.com/CodeWith-Sanchit/Visus.git
+cd Visus
+
+# 1. Build stable-diffusion.cpp (sd-server) for your OS and GPU
+python3 installer/build_sd_cpp.py
+
+# 2. Download the default model (sd-cpp-local, ~6.6 GiB)
+python3 installer/download_models.py --model sd-cpp-local
+
+# 3. Start the proxy (listens on 127.0.0.1:3921)
+./start.sh
+
+# 4. Generate an image
+curl -s http://127.0.0.1:3921/v1/images/generations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "sd-cpp-local",
+    "prompt": "A ceramic espresso cup on warm slate, studio morning light",
+    "size": "512x512"
+  }' | python3 -c "import sys,json,base64; open('out.png','wb').write(base64.b64decode(json.load(sys.stdin)['data'][0]['b64_json']))"
+```
+
+Open `http://127.0.0.1:3921/` in your browser for the Visus Studio UI.
+On Windows, run `python visus.py start|stop|status` instead of `./start.sh`.
+
+To download another model (or all three):
+
+```sh
+python3 installer/download_models.py --model sd-zimage
+python3 installer/download_models.py --model sd-flux3
+python3 installer/download_models.py --model all
+```
+
+Pass `--dry-run` to preview files, sizes, licenses, and free disk space before downloading.
+
+## How it works
 
 ```
-n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :3922 (on demand)
-                              (this folder)      stable-diffusion.cpp, Metal GPU
+Client / Studio UI / MCP ──► sd-proxy.py (:3921) ──► sd-server (127.0.0.1:3922, on demand)
+                                (Python stdlib)         stable-diffusion.cpp
 ```
 
-- **Bifrost provider `visus`** (custom, OpenAI type, keyless):
-  base URL `http://192.168.1.50:3921`. Models: `sd-cpp-local` (default),
-  `sd-zimage`, `sd-flux3` — add the extra two to the Bifrost config to use
-  them. From n8n, the model strings are **`visus/sd-cpp-local`**,
-  **`visus/sd-zimage`**, **`visus/sd-flux3`**. Only one model is loaded at
-  a time; requesting a different one respawns sd-server with that profile.
-- **`sd-proxy.py`** listens on 3921. On the first request it spawns
-  `sd-server` on 127.0.0.1:3922; it stops sd-server after
-  `SD_IDLE_TIMEOUT` (60s, set in `visus.py`) without a request.
+- **`sd-proxy.py`** listens on `127.0.0.1:3921` by default. On the first
+  generation request it spawns `sd-server` on `127.0.0.1:3922`; it stops
+  `sd-server` after `SD_IDLE_TIMEOUT` seconds (default `60`) without a request.
   Idle footprint: proxy only, ~15 MB. While generating: ~6 GB.
-- **Browser UI**: open `http://192.168.1.50:3921/` (served by the proxy from
-  `ui.html`) for live status (loaded profile, engine memory, in-flight count;
-  also at `/api/status`) and to generate one prompt with several models
-  sequentially, each result annotated with start time, duration, steps,
-  seed, and peak engine memory. A seed set in a model's Settings gives its
-  variations seed, seed+1, and so on.
-- **`sd-server`** is stable-diffusion.cpp (built from source for your OS and GPU by
-  `python3 installer/build_sd_cpp.py`),
-  started with the loaded profile's steps (4 / 8 / 16) and `--cfg-scale 1.0`
-  — critical flags: the recipe default is 20 steps × CFG 7, which takes
-  ~140s for a 512² image instead of ~16s.
+- **Safe model switching:** only one model is loaded at a time. A request for
+  a different model waits for active requests on the current model to finish
+  before switching (with FIFO queueing to prevent starvation and a wait timeout
+  returning `503`). `GET /v1/models` is answered locally from `PROFILES`
+  without starting `sd-server`, and unknown routes return `404`.
+- **Browser UI (`/`):** served from `ui.html` for live status (`/api/status`),
+  multi-model sequential generation, img2img/edits, history, presets, and
+  export/upscale tools.
+- **MCP server (`/mcp` or `python3 mcp_server.py`):** zero-dependency
+  JSON-RPC 2.0 server exposing 10 tools for generation, editing, post-processing,
+  history management, and unloading.
+
+## Configuration & security
+
+| Env var | Default | Description |
+| --- | --- | --- |
+| `SD_HOST` | `127.0.0.1` | Bind address. **Breaking change:** previously defaulted to `0.0.0.0`. Set `SD_HOST=0.0.0.0` if LAN clients need access. |
+| `SD_PORT` | `3921` | Proxy listen port. |
+| `SD_CHILD_PORT` | `3922` | Internal `sd-server` port on `127.0.0.1`. |
+| `SD_API_KEY` | *(unset)* | Optional Bearer token required on `/api/*`, `/v1/*`, `/sdapi/*`, and `/mcp` (`Authorization: Bearer <key>`, constant-time compare). The proxy logs a warning if listening beyond localhost without a key. |
+| `SD_IDLE_TIMEOUT` | `60` | Seconds of inactivity before stopping `sd-server`. |
+| `SD_WAIT_TIMEOUT` | `180` | Max seconds a request waits for a model switch or startup before returning `503`. |
+| `SD_STARTUP_TIMEOUT` | `120` | Max seconds to wait for `sd-server` to become ready. |
+| `SD_MAX_BODY_BYTES` | `52428800` | Max request body size (50 MiB; returns `413` above it). |
+| `SD_FLUX3_TEXT_ENCODER` | `Qwen3VL-4B-Instruct-Q4_K_M.gguf` | Override the FLUX.3 text encoder filename (relative to `models/text_encoders/`) or absolute path. |
+| `SD_SERVER_PATH` | *(auto)* | Override path to the `sd-server` binary. |
+
+State-changing requests (`POST`, `DELETE`) with a mismatched or `null` `Origin`
+header are rejected with `403`.
 
 ## Layout
 
 ```
 bin/          sd-server, sd-cli, libs (built by installer/build_sd_cpp.py)
 models/
-├── diffusion_models/flux-2-klein-4b-Q8_0.gguf   4.0 GiB (leejet/FLUX.2-klein-4B-GGUF)
-│                  ├─ z_image_turbo-Q8_0.gguf    6.1 GiB (leejet/Z-Image-Turbo-GGUF)
-│                  └─ flux3-image-klein-Q8_0.gguf 5.7 GiB (leejet/flux-3-image-klein-GGUF)
-├── text_encoders/Qwen3-4B-Q4_K_M.gguf           2.3 GiB (unsloth/Qwen3-4B-GGUF)
+├── diffusion_models/flux-2-klein-4b-Q8_0.gguf         4.0 GiB (leejet/FLUX.2-klein-4B-GGUF)
+│                  ├─ z_image_turbo-Q8_0.gguf          6.1 GiB (leejet/Z-Image-Turbo-GGUF)
+│                  └─ flux3-image-klein-Q8_0.gguf      5.7 GiB (leejet/flux-3-image-klein-GGUF)
+├── text_encoders/Qwen3-4B-Q4_K_M.gguf                 2.3 GiB (unsloth/Qwen3-4B-GGUF)
 │                  ├─ Qwen3-4B-Instruct-2507-Q4_K_M.gguf 2.3 GiB (unsloth; Z-Image)
-│                  └─ Qwen3VL-4B-Instruct-Q4_K_M.gguf 2.3 GiB (Qwen; FLUX.3)
-├── vae/ae.safetensors                           0.32 GiB (Comfy-Org/Flux-2-Klein-4B;
-│                       FLUX.2 VAE — Klein 4B and FLUX.3)
-└──     ae_flux.safetensors                      0.32 GiB (Comfy-Org/Z-Image-Turbo;
-                        FLUX.1 VAE — Z-Image)
+│                  └─ Qwen3VL-4B-Instruct-Q4_K_M.gguf  2.3 GiB (Qwen; FLUX.3)
+├── vae/ae.safetensors                                 0.32 GiB (Comfy-Org/Flux-2-Klein-4B mirror)
+└──     ae_flux.safetensors                            0.32 GiB (Comfy-Org/z_image_turbo mirror)
 logs/         sd-proxy.log (spawn/stop events), sd-server.log (engine)
+installer/    build_sd_cpp.py, download_models.py
 sd-proxy.py   on-demand proxy (source of truth for model paths/flags)
-ui.html       browser UI served by the proxy at / (status + generate)
+mcp_server.py zero-dependency MCP server (stdio + /mcp)
+ui.html       browser UI served by the proxy at /
 visus.py      cross-platform start|stop|status [--probe] (stdlib only)
 start.sh      wrapper: exec python3 visus.py start
 stop.sh       wrapper: stop proxy + sd-server, free memory now
 status.sh     wrapper: processes, ports, models, recent events (--probe)
 ```
 
-Everything resolves paths relative to its own folder, so this folder can
-be moved freely with a plain `mv` — no config edits anywhere (Bifrost
-talks to port 3921 only).
-
 Models (all step-distilled, CFG 1.0, one loaded at a time):
-`sd-cpp-local` = FLUX.2-klein-4B, 4 steps, Apache-2.0 — measured 512² ≈ 16s
-warm / ~32s cold, 1024² ≈ 65–72s (via Bifrost). `sd-zimage` = Z-Image Turbo
-6B, 8 steps, Apache-2.0, stronger text rendering/photorealism. `sd-flux3` =
-FLUX.3 Image Klein 5.6B, 16 steps, FLUX Kommunity License (restricted —
-unlike the two Apache-2.0 models, check terms before commercial use).
-Measured cold via sd-cli at 512²: Z-Image ≈55s / 7.3 GB peak RSS, FLUX.3
-≈65s / 6.7 GB peak RSS; warm sampling estimated ≈39s / ≈55s respectively.
-Q8_0 quants used throughout (faster per step than Q4 at 512² on the M4).
+- **`sd-cpp-local`** — FLUX.2 Klein 4B, 4 steps, Apache-2.0. Measured 512² ≈ 16s warm / ~32s cold, 1024² ≈ 65–72s.
+- **`sd-zimage`** — Z-Image Turbo 6B, 8 steps, Apache-2.0. Stronger text rendering and photorealism.
+- **`sd-flux3`** — FLUX.3 Image Klein 5.6B, 16 steps, FLUX Kommunity License (restricted — check terms before commercial use).
 
 ## Operations
 
@@ -89,7 +127,7 @@ Q8_0 quants used throughout (faster per step than Q4 at 512² on the M4).
 ./start.sh                      # start proxy in background (detached)
 ./stop.sh                       # stop proxy + sd-server, free memory
 ./status.sh                     # what's running, memory, ports
-./status.sh --probe             # also curl /v1/models (spawns sd-server)
+./status.sh --probe             # check GET /v1/models (does not spawn sd-server)
 
 python3 visus.py start|stop|status [--probe]   # same thing, also on Windows
 
@@ -98,54 +136,51 @@ tail -f logs/sd-server.log      # engine, sampling progress
 curl -s http://127.0.0.1:3921/v1/models
 ```
 
-The proxy (started detached) survives the terminal closing, but not a reboot —
-restart it with `start.sh` when needed. There is deliberately no
-autostart.
+Everything resolves paths relative to its own folder, so the folder can be
+moved freely without config edits.
 
-The `.sh` scripts are thin wrappers around `visus.py`, which needs only
-Python 3 (no `lsof`, `ps`, `awk`, `nohup`). On Windows run
-`python visus.py start|stop|status` directly. It keeps its pid in
-`logs/visus.pid`, finds leftover listeners on 3921/3922 by port, and on
-Windows stops them with `taskkill /T`.
+## My setup
 
-Before batch generation, unload LLMs sharing the mini's 16 GB unified
-memory (`ollama ps` → `ollama stop <model>`, quit LM Studio jobs) —
-concurrent residents make generation swap and crawl.
+Visus started as a replacement after Ollama removed its image-generation runner
+in v0.32.6 (Aug 2026): the FLUX.2-klein models still list in Ollama, but every
+API/CLI call fails with *"image generation models are not currently supported"*.
 
-Tuning knobs:
+On my Mac mini (16 GB unified memory), Visus sits behind Bifrost and n8n:
 
-- Idle timeout: `SD_IDLE_TIMEOUT` (seconds; default 60 in both
-  `visus.py` and the proxy itself).
-- Steps/CFG/model files: the `PROFILES` dict at the top of `sd-proxy.py`
-  (one entry per Bifrost model name; requesting a different model than the
-  loaded one stops sd-server and respawns it with that profile).
-- Stop button (web UI): cancels the remaining images of a running batch.
-  Finished images stay in the card and in history. Stop only abandons the
-  browser request; sd-server may finish the current image before going idle,
-  and `SD_IDLE_TIMEOUT` still applies.
+```
+n8n workflow ──► Bifrost ──► sd-proxy :3921 ──► sd-server :3922 (on demand)
+                              (Mac mini)         stable-diffusion.cpp, Metal GPU
+```
+
+- Start with `SD_HOST=0.0.0.0 SD_API_KEY=<secret> ./start.sh` so LAN clients
+  such as Bifrost (`http://192.168.1.50:3921`) can reach it.
+- Model strings from n8n via Bifrost: `visus/sd-cpp-local`, `visus/sd-zimage`,
+  `visus/sd-flux3`.
+- Before batch generation on a 16 GB machine, unload resident LLMs
+  (`ollama ps` → `ollama stop <model>`, quit LM Studio jobs) so generation
+  doesn't swap.
+- Measured cold via `sd-cli` at 512² on M4: Z-Image ≈55s / 7.3 GB peak RSS,
+  FLUX.3 ≈65s / 6.7 GB peak RSS.
 
 ## Troubleshooting
 
-- **`cannot load component from .../ae.safetensors`** — the VAE download
-  is a ~136-byte Hugging Face 401 error page: the Black Forest Labs repo
-  is gated. Use the Comfy-Org mirror URL in the layout table above and
-  verify `ls -lh` shows ~336 MB.
-- **Generation takes ~140s at 512²** — `--steps 4 --cfg-scale 1.0` got
-  lost (recipe default is 20 steps / CFG 7). Check `sd-proxy.py` CMD and
+- **`missing model file(s) for ...`** — run the exact command printed in the
+  error, e.g. `python3 installer/download_models.py --model sd-cpp-local`.
+- **`cannot load component from .../ae.safetensors`** — the Black Forest Labs
+  VAE repo is gated (a direct download returns a tiny 401 HTML page). Use
+  `installer/download_models.py`, which pulls from the Comfy-Org mirrors and
+  rejects HTML/tiny responses. Verify `ls -lh` shows ~336 MB.
+- **Generation takes ~140s at 512²** — `--steps 4 --cfg-scale 1.0` got lost
+  (recipe default is 20 steps / CFG 7). Check `sd-proxy.py` `PROFILES` and
   `sampling started: steps=` in `logs/sd-server.log`.
 - **Connection refused on 3921** — Visus isn't running: `./start.sh`
   (check `logs/sd-proxy.log` if it exits immediately).
-- **Binary won't run (dyld errors)** or missing `bin/sd-server` — rebuild
-  for this machine: `python3 installer/build_sd_cpp.py` (needs git, cmake and
-  a C++ compiler; `--backend metal|cuda|vulkan|cpu` overrides the detected
-  GPU backend).
-- **macOS firewall prompt** for `sd-server` — click Allow (LAN-only is fine;
-  sd-server itself should stay bound via the proxy pattern above, never
-  exposed beyond the LAN).
+- **Binary won't run (dyld errors)** or missing `bin/sd-server` — rebuild for
+  this machine: `python3 installer/build_sd_cpp.py`.
 
-## Related
+## License
 
-- Bifrost config snapshot: `vol_bifrost/data/config.json`, regenerated by
-  `python3 vol_bifrost/generate_bifrost_config.py` from the Software dir.
-- Pre-Visus fallback (broken): Ollama `x/flux2-klein` on the mini — see
-  Ollama ≥0.32.6 removal note at the top.
+Code is licensed under the [MIT License](LICENSE) (Copyright © 2026 Sanchit Gupta).
+Model weights are downloaded separately and carry their own licenses — see
+[LICENSE](LICENSE) for details. FLUX.3 Image Klein uses the FLUX Kommunity
+License, which has commercial-use restrictions.
