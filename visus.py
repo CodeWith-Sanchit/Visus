@@ -338,7 +338,7 @@ def cmd_status(probe=False):
         print(line)
 
     if probe:
-        hr("probe GET /v1/models (spawns sd-server if idle)")
+        hr("probe GET /v1/models (checks proxy, does not spawn sd-server)")
         try:
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{PROXY_PORT}/v1/models", timeout=60) as r:
@@ -355,7 +355,7 @@ def main(argv=None):
     sub.add_parser("stop", help="stop proxy + sd-server, free memory")
     st = sub.add_parser("status", help="processes, ports, models, recent events")
     st.add_argument("--probe", action="store_true",
-                    help="also GET /v1/models through the proxy (spawns sd-server)")
+                    help="also GET /v1/models from the proxy (does not spawn sd-server)")
     args = ap.parse_args(argv)
     if args.cmd == "start":
         return cmd_start()

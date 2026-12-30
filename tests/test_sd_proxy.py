@@ -52,10 +52,17 @@ class MockProc:
 
 
 def _reset():
-    m.proc = None
-    m.current_profile = None
-    m.in_flight = 0
-    m.last_use = 0.0
+    with m.cond:
+        m.proc = None
+        m.current_profile = None
+        m.starting_profile = None
+        m.in_flight = 0
+        m.last_use = 0.0
+        m._pending_switches.clear()
+        m._next_ticket = 0
+        m._start_gen = 0
+        m._last_start_error = ""
+        m.cond.notify_all()
 
 
 def test_stop_child_kills_and_rewaits():
@@ -725,6 +732,256 @@ def test_ui_match_reference_size():
             assert 64 <= side <= 2048 and side % 16 == 0, sz
 
 
+def test_v1_models_and_unknown_routes_never_spawn():
+    _reset()
+    def boom(*a, **k):
+        raise AssertionError("must not spawn")
+
+    orig_popen = m.subprocess.Popen
+    m.subprocess.Popen = boom
+    try:
+        h = _handler("/v1/models")
+        h.do_GET()
+        raw = h.wfile.getvalue()
+        assert raw.startswith(b"HTTP/1.1 200")
+        body = json.loads(raw.split(b"\r\n\r\n", 1)[1])
+        assert body["object"] == "list"
+        assert [x["id"] for x in body["data"]] == list(m.PROFILES.keys())
+
+        h_one = _handler("/v1/models/sd-flux3")
+        h_one.do_GET()
+        assert h_one.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+        h_missing_model = _handler("/v1/models/nope")
+        h_missing_model.do_GET()
+        assert h_missing_model.wfile.getvalue().startswith(b"HTTP/1.1 404")
+
+        h_unknown_get = _handler("/does-not-exist")
+        h_unknown_get.do_GET()
+        assert h_unknown_get.wfile.getvalue().startswith(b"HTTP/1.1 404")
+
+        h_unknown_post = _handler("/does-not-exist")
+        h_unknown_post.command = "POST"
+        h_unknown_post.do_POST()
+        assert h_unknown_post.wfile.getvalue().startswith(b"HTTP/1.1 404")
+    finally:
+        m.subprocess.Popen = orig_popen
+
+
+def test_omitted_model_uses_loaded_profile():
+    _reset()
+    p = MockProc()
+    m.proc = p
+    m.current_profile = "sd-flux3"
+    ok, code, err = m._acquire_child(None, count_inflight=True)
+    assert ok is True and code == 200 and err is None
+    assert m.current_profile == "sd-flux3"
+    assert p.terminate_calls == 0
+    assert m.in_flight == 1
+    m.release_child()
+    assert m.in_flight == 0
+
+
+def test_switch_waits_for_running_job_and_v1_models_stays_safe():
+    _reset()
+    flux_proc = MockProc()
+    z_proc = MockProc()
+    spawned = []
+    switch_entered = threading.Event()
+    switch_done = threading.Event()
+    switch_result = {}
+
+    class OkResp:
+        def read(self):
+            return b"{}"
+
+    class OkConn:
+        def __init__(self, *a, **k):
+            pass
+        def request(self, *a, **k):
+            pass
+        def getresponse(self):
+            return OkResp()
+        def close(self):
+            pass
+
+    def fake_popen(cmd, **kw):
+        spawned.append(cmd)
+        return z_proc
+
+    orig_popen = m.subprocess.Popen
+    orig_conn = m.http.client.HTTPConnection
+    m.subprocess.Popen = fake_popen
+    m.http.client.HTTPConnection = OkConn
+    try:
+        m.proc = flux_proc
+        m.current_profile = "sd-flux3"
+        # Job 1 starts on sd-flux3
+        ok1, _, _ = m._acquire_child("sd-flux3", count_inflight=True)
+        assert ok1 and m.in_flight == 1
+
+        # Request GET /v1/models during the running job
+        h_models = _handler("/v1/models")
+        h_models.do_GET()
+        assert h_models.wfile.getvalue().startswith(b"HTTP/1.1 200")
+        assert flux_proc.terminate_calls == 0
+        assert m.current_profile == "sd-flux3"
+
+        # Another thread tries to switch to sd-zimage while job 1 is running
+        def switcher():
+            switch_entered.set()
+            switch_result["res"] = m._acquire_child("sd-zimage", timeout=5, count_inflight=True)
+            switch_done.set()
+
+        t = threading.Thread(target=switcher)
+        t.start()
+        assert switch_entered.wait(1)
+        time.sleep(0.15)
+        assert not switch_done.is_set(), "switch must wait for active job"
+        assert flux_proc.terminate_calls == 0, "active job must not be killed"
+
+        # Now job 1 finishes -> switch should proceed and succeed
+        m.release_child()
+        assert switch_done.wait(3)
+        assert switch_result["res"] == (True, 200, None)
+        assert flux_proc.terminate_calls == 1
+        assert m.current_profile == "sd-zimage"
+        assert m.in_flight == 1
+        m.release_child()
+        t.join(timeout=2)
+    finally:
+        m.subprocess.Popen = orig_popen
+        m.http.client.HTTPConnection = orig_conn
+
+
+def test_two_concurrent_same_model_requests():
+    _reset()
+    p = MockProc()
+    m.proc = p
+    m.current_profile = "sd-cpp-local"
+    barrier = threading.Barrier(2)
+    barrier2 = threading.Barrier(2)
+    results = []
+
+    def worker():
+        ok, code, err = m._acquire_child("sd-cpp-local", timeout=2, count_inflight=True)
+        if ok:
+            barrier.wait(timeout=2)
+            with m.lock:
+                results.append(m.in_flight)
+            barrier2.wait(timeout=2)
+            m.release_child()
+
+    t1 = threading.Thread(target=worker)
+    t2 = threading.Thread(target=worker)
+    t1.start()
+    t2.start()
+    t1.join(timeout=3)
+    t2.join(timeout=3)
+    assert results == [2, 2], results
+    assert p.terminate_calls == 0
+    assert m.in_flight == 0
+
+
+def test_switch_wait_timeout_returns_503():
+    _reset()
+    p = MockProc()
+    m.proc = p
+    m.current_profile = "sd-flux3"
+    m.in_flight = 1
+    ok, code, err = m._acquire_child("sd-zimage", timeout=0.15, count_inflight=True)
+    assert ok is False and code == 503
+    assert "timed out" in err.lower()
+    assert p.terminate_calls == 0
+    assert m.in_flight == 1
+    with m.cond:
+        assert len(m._pending_switches) == 0
+
+
+def test_forced_unload_during_job_stops_child():
+    _reset()
+    p = MockProc()
+    m.proc = p
+    m.current_profile = "sd-flux3"
+    m.in_flight = 1
+
+    # Without force -> 409
+    h1 = _handler("/api/unload")
+    h1.command = "POST"
+    h1.do_POST()
+    assert h1.wfile.getvalue().startswith(b"HTTP/1.1 409")
+    assert p.terminate_calls == 0
+
+    # With force=true -> 200 and stops child
+    body = json.dumps({"force": True}).encode()
+    h2 = _handler("/api/unload")
+    h2.command = "POST"
+    h2.headers = {"Content-Length": str(len(body)), "Content-Type": "application/json"}
+    h2.rfile = io.BytesIO(body)
+    h2.do_POST()
+    assert h2.wfile.getvalue().startswith(b"HTTP/1.1 200")
+    assert p.terminate_calls == 1
+    assert m.proc is None
+    assert m.current_profile is None
+
+
+def test_startup_does_not_block_status_and_failure_cleans_up():
+    _reset()
+    spawn_started = threading.Event()
+    allow_exit = threading.Event()
+
+    class SlowFailProc(MockProc):
+        def poll(self):
+            if allow_exit.is_set():
+                return 1
+            return None
+
+    def fake_popen(cmd, **kw):
+        spawn_started.set()
+        p = SlowFailProc()
+        p.returncode = 1
+        return p
+
+    class FailingConn:
+        def __init__(self, *a, **k):
+            pass
+        def request(self, *a, **k):
+            raise OSError("not ready")
+
+    orig_popen = m.subprocess.Popen
+    orig_conn = m.http.client.HTTPConnection
+    m.subprocess.Popen = fake_popen
+    m.http.client.HTTPConnection = FailingConn
+    result = {}
+    try:
+        def starter():
+            result["res"] = m._acquire_child("sd-cpp-local", timeout=5, count_inflight=True)
+
+        t = threading.Thread(target=starter)
+        t.start()
+        assert spawn_started.wait(2)
+        # /api/status must respond immediately while startup is polling
+        t0 = time.time()
+        h = _handler("/api/status")
+        h.do_GET()
+        elapsed = time.time() - t0
+        assert elapsed < 0.5, f"/api/status blocked for {elapsed}s"
+        status_json = json.loads(h.wfile.getvalue().split(b"\r\n\r\n", 1)[1])
+        assert status_json["starting_profile"] == "sd-cpp-local"
+
+        # Now let child fail startup
+        allow_exit.set()
+        t.join(timeout=3)
+        assert not t.is_alive()
+        assert result["res"][0] is False and result["res"][1] == 502
+        assert m.starting_profile is None
+        assert m.in_flight == 0
+        assert m.proc is None
+    finally:
+        m.subprocess.Popen = orig_popen
+        m.http.client.HTTPConnection = orig_conn
+
+
 def test_presets_crud_and_profile_availability():
     _reset()
     payload = m.status_payload()
@@ -799,6 +1056,13 @@ if __name__ == "__main__":
         test_status_features_and_bg_removal_unavailable,
         test_env_int_ports,
         test_ui_match_reference_size,
+        test_v1_models_and_unknown_routes_never_spawn,
+        test_omitted_model_uses_loaded_profile,
+        test_switch_waits_for_running_job_and_v1_models_stays_safe,
+        test_two_concurrent_same_model_requests,
+        test_switch_wait_timeout_returns_503,
+        test_forced_unload_during_job_stops_child,
+        test_startup_does_not_block_status_and_failure_cleans_up,
         test_presets_crud_and_profile_availability,
     ):
         test()

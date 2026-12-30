@@ -129,8 +129,10 @@ def test_start_refuses_when_port_bound():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     s.listen(128)
+    real_pids_on_port = m.pids_on_port
     try:
         with sandbox(PROXY_PORT=s.getsockname()[1]):
+            m.pids_on_port = lambda port: []
             def boom(*a, **k):
                 raise AssertionError("must not spawn")
             m.subprocess.Popen = boom
@@ -140,6 +142,7 @@ def test_start_refuses_when_port_bound():
             assert "visus.py stop" in out
             assert not m.LOCK_DIR.exists()
     finally:
+        m.pids_on_port = real_pids_on_port
         s.close()
 
 

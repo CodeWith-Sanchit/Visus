@@ -12,6 +12,7 @@ freely). Started manually with start.sh - deliberately no
 autostart/launchd.
 """
 import base64
+import collections
 import http.client
 import json
 import os
@@ -73,6 +74,8 @@ HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
 PROXY_PORT = _env_int("SD_PORT", 3921)
 CHILD_PORT = _env_int("SD_CHILD_PORT", 3922)
 IDLE_TIMEOUT = int(os.environ.get("SD_IDLE_TIMEOUT", "60"))
+WAIT_TIMEOUT = _env_int("SD_WAIT_TIMEOUT", 180)
+STARTUP_TIMEOUT = _env_int("SD_STARTUP_TIMEOUT", 120)
 def _model_path(*parts):
     return os.path.join(BASE_DIR, "models", *parts)
 
@@ -157,14 +160,46 @@ def profile_for(model):
         return name
     return ALIASES.get(name, DEFAULT_PROFILE)
 
-# RLock: stop_child() is called both with the lock held (reaper,
-# ensure_child, same thread) and without it (signal handler).
+# RLock + Condition: stop_child() is called both with the lock held (reaper,
+# unload, same thread) and without it (signal handler). The lock is NEVER held
+# while waiting for sd-server startup or for in-flight requests to drain.
 lock = threading.RLock()
+cond = threading.Condition(lock)
 proc = None
 current_profile = None
+starting_profile = None
 last_use = 0.0
 in_flight = 0
+_pending_switches = collections.deque()  # [(ticket, profile), ...]
+_next_ticket = 0
+_start_gen = 0
+_last_start_error = ""
 STARTED_AT = time.time()
+
+# Real sd-server routes proxied after acquiring the engine.
+# GET /v1/models (and /v1/models/<id>) are answered locally from PROFILES.
+PROXY_GET_PATHS = frozenset({
+    "/sdapi/v1/sd-models",
+    "/sdapi/v1/options",
+    "/sdapi/v1/samplers",
+    "/sdapi/v1/schedulers",
+    "/sdapi/v1/progress",
+    "/sdapi/v1/loras",
+    "/sdapi/v1/memory",
+    "/api/v1/models",
+    "/api/v1/version",
+    "/api/v1/options",
+})
+PROXY_POST_PATHS = frozenset({
+    "/v1/images/generations",
+    "/v1/images/edits",
+    "/v1/images/variations",
+    "/sdapi/v1/txt2img",
+    "/sdapi/v1/img2img",
+    "/sdapi/v1/extra-single-image",
+    "/sdapi/v1/options",
+    "/sdapi/v1/interrupt",
+})
 
 
 def log(*args):
@@ -317,6 +352,7 @@ def status_payload():
         "in_flight": in_flight,
         "seconds_since_use": int(time.time() - last_use) if last_use else None,
         "current_profile": current_profile,
+        "starting_profile": starting_profile,
         "child": {
             "alive": child_alive(),
             "pid": getattr(proc, "pid", None) if proc is not None else None,
@@ -325,6 +361,23 @@ def status_payload():
         "features": {"remove_bg": bool(bg_remove_available())},
         "profiles": profiles_out,
     }
+
+
+def models_payload():
+    """OpenAI-compatible /v1/models response served from PROFILES without spawning."""
+    data = []
+    for name in PROFILES:
+        meta = PROFILE_META.get(name, {})
+        data.append({
+            "id": name,
+            "object": "model",
+            "created": int(STARTED_AT),
+            "owned_by": "visus",
+            "label": PROFILE_LABELS.get(name, name),
+            "license": meta.get("license", ""),
+            "supports_edit": bool(meta.get("supports_edit", True)),
+        })
+    return {"object": "list", "data": data}
 
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -842,83 +895,315 @@ def _parse_postprocess_body(body, content_type):
     return img_bytes, payload
 
 
-def ensure_child(model=None):
-    global proc, last_use, current_profile
-    profile = profile_for(model)
-    with lock:
-        if child_alive() and current_profile == profile:
+def _terminate_proc(child):
+    """Stop a Popen child process safely (portable on Windows)."""
+    if child is None or child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout=5)
+    except Exception:
+        child.kill()
+        try:
+            child.wait(timeout=5)
+        except Exception:
+            pass
+
+
+def _resolve_target_locked(model):
+    """Resolve requested model while holding lock.
+
+    Explicit model names resolve via profile_for(). Omitted/empty model names
+    reuse whatever is currently loaded (or starting) and only fall back to
+    DEFAULT_PROFILE when nothing is running.
+    """
+    if isinstance(model, str) and model.strip():
+        return profile_for(model)
+    if child_alive() and current_profile:
+        return current_profile
+    if starting_profile:
+        return starting_profile
+    return DEFAULT_PROFILE
+
+
+def _remove_ticket_locked(ticket):
+    if ticket is None:
+        return
+    for item in list(_pending_switches):
+        if item[0] == ticket:
+            _pending_switches.remove(item)
+            break
+
+
+def _acquire_child(model=None, timeout=None, count_inflight=True):
+    """Ensure sd-server is running with the requested profile.
+
+    Waits for in-flight requests on a different profile to drain instead of
+    killing them. Prevents starvation via FIFO pending-switch tracking and
+    never holds the global lock while spawning or polling readiness.
+
+    Returns (ok, status_code, error_message).
+    """
+    global proc, last_use, current_profile, starting_profile, in_flight
+    global _next_ticket, _start_gen, _last_start_error
+
+    wait_limit = WAIT_TIMEOUT if timeout is None else timeout
+    deadline = time.time() + max(0.0, float(wait_limit))
+    explicit = isinstance(model, str) and bool(model.strip())
+    ticket = None
+    observed_gen = None
+    waited_for_target = False
+
+    with cond:
+        while True:
+            target = profile_for(model) if explicit else _resolve_target_locked(None)
+
+            # Another thread is currently starting/switching sd-server.
+            if starting_profile is not None:
+                if observed_gen is None:
+                    observed_gen = _start_gen
+                if starting_profile == target:
+                    waited_for_target = True
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    _remove_ticket_locked(ticket)
+                    cond.notify_all()
+                    return (
+                        False,
+                        503,
+                        f"timed out after {wait_limit}s waiting for sd-server ({starting_profile}) to start",
+                    )
+                cond.wait(timeout=min(remaining, 0.5))
+                continue
+
+            # If we waited for another thread starting our target and it failed,
+            # return that failure instead of looping forever.
+            if waited_for_target and _start_gen != observed_gen and not (child_alive() and current_profile == target):
+                _remove_ticket_locked(ticket)
+                cond.notify_all()
+                return False, 502, _last_start_error or "sd-server failed to start"
+
+            # Already running the profile we want.
+            if child_alive() and current_profile == target:
+                # Anti-starvation: if another model is already waiting to switch
+                # ahead of us, let it drain and switch before admitting new work.
+                if _pending_switches and _pending_switches[0][1] != target:
+                    if ticket is None or _pending_switches[0][0] != ticket:
+                        remaining = deadline - time.time()
+                        if remaining <= 0:
+                            _remove_ticket_locked(ticket)
+                            cond.notify_all()
+                            return (
+                                False,
+                                503,
+                                f"timed out after {wait_limit}s waiting for model switch queue",
+                            )
+                        cond.wait(timeout=min(remaining, 0.5))
+                        continue
+                _remove_ticket_locked(ticket)
+                if count_inflight:
+                    in_flight += 1
+                last_use = time.time()
+                cond.notify_all()
+                return True, 200, None
+
+            # Need to start or switch profile. Wait while active requests drain.
+            if in_flight > 0:
+                if ticket is None:
+                    _next_ticket += 1
+                    ticket = _next_ticket
+                    _pending_switches.append((ticket, target))
+                    cond.notify_all()
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    _remove_ticket_locked(ticket)
+                    cond.notify_all()
+                    return (
+                        False,
+                        503,
+                        f"timed out after {wait_limit}s waiting for active {current_profile or 'model'} request(s) to finish before switching to {target}",
+                    )
+                cond.wait(timeout=min(remaining, 0.5))
+                continue
+
+            # No active requests and no startup in progress: honor FIFO order.
+            if _pending_switches and _pending_switches[0][0] != ticket:
+                if ticket is None:
+                    _next_ticket += 1
+                    ticket = _next_ticket
+                    _pending_switches.append((ticket, target))
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    _remove_ticket_locked(ticket)
+                    cond.notify_all()
+                    return (
+                        False,
+                        503,
+                        f"timed out after {wait_limit}s waiting to switch to {target}",
+                    )
+                cond.wait(timeout=min(remaining, 0.5))
+                continue
+
+            # Claim the transition and release the lock before stopping/spawning.
+            _remove_ticket_locked(ticket)
+            old_proc = proc
+            old_profile = current_profile
+            proc = None
+            current_profile = None
+            starting_profile = target
             last_use = time.time()
-            return True
-        if child_alive():
-            log(f"switching sd-server profile {current_profile} -> {profile}")
-            stop_child()
-        log(f"spawning sd-server ({profile})...")
+            break
+
+    # Outside lock: stop previous child (if any), spawn new child, poll readiness.
+    if old_proc is not None and old_proc.poll() is None:
+        log(f"switching sd-server profile {old_profile} -> {target}")
+        _terminate_proc(old_proc)
+
+    log(f"spawning sd-server ({target})...")
+    os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
+    new_proc = None
+    spawn_err = None
+    try:
         out = open(os.path.join(BASE_DIR, "logs", "sd-server.log"), "a")
         try:
-            proc = subprocess.Popen(
-                PROFILES[profile], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
+            new_proc = subprocess.Popen(
+                PROFILES[target], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
             )
         finally:
             out.close()
-        deadline = time.time() + 120
-        ready = False
-        while time.time() < deadline:
-            if proc.poll() is not None:
-                log("sd-server exited early rc=", proc.returncode)
+    except OSError as e:
+        spawn_err = f"failed to spawn sd-server: {e}"
+        log(spawn_err)
+
+    if new_proc is None:
+        with cond:
+            starting_profile = None
+            _start_gen += 1
+            _last_start_error = spawn_err or "sd-server failed to start"
+            last_use = time.time()
+            cond.notify_all()
+        return False, 502, _last_start_error
+
+    with cond:
+        # If unload/SIGTERM ran while spawning, terminate immediately.
+        if starting_profile != target:
+            aborted = True
+        else:
+            proc = new_proc
+            aborted = False
+    if aborted:
+        _terminate_proc(new_proc)
+        with cond:
+            cond.notify_all()
+        return False, 502, "sd-server stopped during startup"
+
+    ready_deadline = time.time() + STARTUP_TIMEOUT
+    ready = False
+    err_msg = ""
+    while time.time() < ready_deadline:
+        with lock:
+            if proc is not new_proc or starting_profile != target:
+                err_msg = "sd-server stopped during startup"
+                break
+        if new_proc.poll() is not None:
+            err_msg = f"sd-server exited early (rc={new_proc.returncode})"
+            log("sd-server exited early rc=", new_proc.returncode)
+            break
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", CHILD_PORT, timeout=2)
+            conn.request("GET", "/v1/models")
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            log("sd-server ready")
+            ready = True
+            break
+        except OSError:
+            time.sleep(0.25)
+
+    if not ready:
+        if not err_msg:
+            err_msg = f"sd-server not ready after {STARTUP_TIMEOUT}s"
+            log(f"sd-server not ready after {STARTUP_TIMEOUT}s - stopping it")
+        _terminate_proc(new_proc)
+        with cond:
+            if proc is new_proc:
                 proc = None
                 current_profile = None
-                return False
-            try:
-                conn = http.client.HTTPConnection("127.0.0.1", CHILD_PORT, timeout=2)
-                conn.request("GET", "/v1/models")
-                resp = conn.getresponse()
-                resp.read()
-                conn.close()
-                log("sd-server ready")
-                ready = True
-                break
-            except OSError:
-                time.sleep(0.5)
+            if starting_profile == target:
+                starting_profile = None
+            _start_gen += 1
+            _last_start_error = err_msg
+            last_use = time.time()
+            cond.notify_all()
+        return False, 502, err_msg
+
+    with cond:
         last_use = time.time()
-        if not ready:
-            log("sd-server not ready after 120s - stopping it")
-            stop_child()
-            return False
-        current_profile = profile
-        return True
+        if proc is new_proc and starting_profile == target and new_proc.poll() is None:
+            current_profile = target
+            starting_profile = None
+            _start_gen += 1
+            _last_start_error = ""
+            if count_inflight:
+                in_flight += 1
+            cond.notify_all()
+            return True, 200, None
+        if starting_profile == target:
+            starting_profile = None
+        _start_gen += 1
+        _last_start_error = "sd-server stopped during startup"
+        cond.notify_all()
+        return False, 502, _last_start_error
+
+
+def release_child():
+    global in_flight, last_use
+    with cond:
+        if in_flight > 0:
+            in_flight -= 1
+        last_use = time.time()
+        cond.notify_all()
+
+
+def ensure_child(model=None):
+    ok, _status, _err = _acquire_child(model, count_inflight=False)
+    return ok
 
 
 def stop_child():
     # Portable on Windows too: only Popen.terminate()/kill()/wait() are used.
-    global proc, current_profile
-    with lock:
-        if child_alive():
-            child = proc
-            child.terminate()
-            try:
-                child.wait(timeout=5)
-            except Exception:
-                child.kill()
-                try:
-                    child.wait(timeout=5)
-                except Exception:
-                    pass
+    global proc, current_profile, starting_profile, _start_gen, _last_start_error
+    with cond:
+        child = proc
         proc = None
         current_profile = None
+        was_starting = starting_profile is not None
+        starting_profile = None
+        if was_starting:
+            _start_gen += 1
+            _last_start_error = "sd-server stopped during startup"
+        cond.notify_all()
+    if child is not None:
+        _terminate_proc(child)
 
 
 def reaper():
     while True:
         time.sleep(10)
-        with lock:
+        should_stop = False
+        with cond:
             if (
                 child_alive()
                 and not in_flight
+                and starting_profile is None
                 and last_use
                 and time.time() - last_use > IDLE_TIMEOUT
             ):
                 log(f"idle {IDLE_TIMEOUT}s - stopping sd-server")
-                stop_child()
+                should_stop = True
+        if should_stop:
+            stop_child()
 
 
 def _extract_requested_model(body, content_type=""):
@@ -952,17 +1237,31 @@ class Handler(BaseHTTPRequestHandler):
         self._send(payload, "application/json", status)
 
     def _proxy(self, method):
-        global last_use, in_flight
-        with lock:
-            in_flight += 1
-            last_use = time.time()
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else None
-            requested_model = _extract_requested_model(body, self.headers.get("Content-Type") or "")
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else None
+        requested_model = _extract_requested_model(body, self.headers.get("Content-Type") or "")
+        if _acquire_child is not _REAL_ACQUIRE_CHILD:
+            ok, status_code, err_msg = _acquire_child(requested_model)
+            if not ok:
+                self._send_json(status_code, json.dumps({"error": {"message": err_msg or "sd-server failed to start"}}).encode())
+                return
+            counted = True
+        elif ensure_child is not _REAL_ENSURE_CHILD:
             if not ensure_child(requested_model):
                 self._send_json(502, b'{"error":{"message":"sd-server failed to start"}}')
                 return
+            with cond:
+                global in_flight, last_use
+                in_flight += 1
+                last_use = time.time()
+            counted = True
+        else:
+            ok, status_code, err_msg = _acquire_child(requested_model, count_inflight=True)
+            if not ok:
+                self._send_json(status_code, json.dumps({"error": {"message": err_msg or "sd-server failed to start"}}).encode())
+                return
+            counted = True
+        try:
             conn = http.client.HTTPConnection("127.0.0.1", CHILD_PORT, timeout=900)
             headers = {
                 k: v
@@ -990,9 +1289,8 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
         finally:
-            with lock:
-                in_flight -= 1
-                last_use = time.time()
+            if counted:
+                release_child()
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -1037,7 +1335,21 @@ class Handler(BaseHTTPRequestHandler):
             with open(img_path, "rb") as f:
                 self._send(f.read(), "image/png")
             return
-        self._proxy("GET")
+        if path == "/v1/models":
+            self._send_json(200, json.dumps(models_payload()).encode())
+            return
+        if path.startswith("/v1/models/"):
+            model_id = path[len("/v1/models/"):]
+            entry = next((x for x in models_payload()["data"] if x["id"] == model_id), None)
+            if entry:
+                self._send_json(200, json.dumps(entry).encode())
+            else:
+                self._send_json(404, b'{"error":{"message":"model not found"}}')
+            return
+        if path in PROXY_GET_PATHS:
+            self._proxy("GET")
+            return
+        self._send_json(404, b'{"error":{"message":"not found"}}')
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
@@ -1132,20 +1444,22 @@ class Handler(BaseHTTPRequestHandler):
                         force = _as_bool(data.get("force"), False)
                 except ValueError:
                     pass
-            with lock:
-                if in_flight > 0 and not force:
+            with cond:
+                if (in_flight > 0 or starting_profile is not None) and not force:
+                    busy = in_flight if in_flight > 0 else 1
                     self._send_json(409, json.dumps({
-                        "error": {"message": f"{in_flight} request(s) in flight; pass force=true to stop anyway"}
+                        "error": {"message": f"{busy} request(s) in flight; pass force=true to stop anyway"}
                     }).encode())
                     return
                 was_alive = child_alive()
-                prev_profile = current_profile
+                was_starting = starting_profile is not None
+                prev_profile = current_profile or starting_profile
                 prev_rss = child_rss_mb() if was_alive else 0
-                if was_alive:
-                    log(f"manual unload requested ({prev_profile}) - stopping sd-server")
-                    stop_child()
+            if was_alive or was_starting:
+                log(f"manual unload requested ({prev_profile}) - stopping sd-server")
+                stop_child()
             self._send_json(200, json.dumps({
-                "unloaded": was_alive,
+                "unloaded": was_alive or was_starting,
                 "was_alive": was_alive,
                 "previous_profile": prev_profile,
                 "freed_rss_mb": prev_rss or 0,
@@ -1202,7 +1516,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
-        self._proxy("POST")
+        if path in PROXY_POST_PATHS:
+            self._proxy("POST")
+            return
+        self._send_json(404, b'{"error":{"message":"not found"}}')
 
     def do_DELETE(self):
         path = self.path.split("?", 1)[0]
@@ -1228,6 +1545,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+
+_REAL_ACQUIRE_CHILD = _acquire_child
+_REAL_ENSURE_CHILD = ensure_child
 
 
 def _handle_term(signum, frame):
