@@ -192,22 +192,9 @@ code {
   gap: 0.5rem;
 }
 
-.icon-btn {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 .icon-moon { display: none; }
 [data-theme="paper"] .icon-sun { display: none; }
 [data-theme="paper"] .icon-moon { display: block; }
-
-.header-github {
-  height: 34px;
-  padding: 0 0.85rem;
-}
 
 .nav-links a {
   transition: color 0.2s var(--ease-out);
@@ -260,6 +247,27 @@ code {
 .btn-ghost:hover {
   color: var(--ink);
   border-color: var(--border-strong);
+}
+
+.btn.icon-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.btn.icon-btn svg {
+  flex-shrink: 0;
+}
+
+.btn.header-github {
+  height: 34px;
+  padding: 0 0.85rem;
+  flex-shrink: 0;
+}
+
+.btn.mobile-menu-btn {
+  display: none;
 }
 
 .btn-text {
@@ -1135,11 +1143,6 @@ code {
   }
 }
 
-.mobile-menu-btn {
-  display: none;
-  padding: 0.45rem 0.55rem;
-}
-
 .hero-samples {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1180,8 +1183,13 @@ code {
 }
 
 @media (max-width: 720px) {
-  .mobile-menu-btn {
+  .btn.mobile-menu-btn {
     display: inline-flex;
+  }
+  .btn.header-github {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
   }
   .header-github .github-label {
     display: none;
