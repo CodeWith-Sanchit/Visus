@@ -45,12 +45,20 @@
         <a href="#quickstart">Start</a>
       </nav>
       <div class="header-actions">
-        <button id="theme-toggle" class="btn btn-ghost mono" type="button" aria-label="Switch to light theme" title="Switch Dark / Paper theme">Paper</button>
+        <button id="theme-toggle" class="btn btn-ghost icon-btn" type="button" aria-label="Switch to light theme" title="Switch Dark / Paper theme">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
         <a href="https://github.com/CodeWith-Sanchit/Visus" class="btn btn-ghost header-github" target="_blank" rel="noopener">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
           <span class="github-label">GitHub</span>
         </a>
-        <button id="mobile-menu-toggle" class="btn btn-ghost mobile-menu-btn" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation menu">
+        <button id="mobile-menu-toggle" class="btn btn-ghost icon-btn mobile-menu-btn" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation menu">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <line x1="3" y1="6" x2="21" y2="6" />
             <line x1="3" y1="12" x2="21" y2="12" />
@@ -407,13 +415,7 @@ tail -f logs/sd-server.log   # sampling progress
       <div class="footer-bottom">
         <div class="footer-brand">
           <img src="assets/logo-sm.webp" alt="" width="20" height="20" class="brand-logo" loading="lazy" />
-          <span><strong>Visus</strong> — Sibling of <a href="https://sonus.sanchitgupta.com/" target="_blank" rel="noopener">Sonus</a> · Built by <a href="https://sanchitgupta.com" target="_blank" rel="noopener">Sanchit Gupta</a></span>
-        </div>
-        <div class="footer-links mono">
-          <a href="https://github.com/CodeWith-Sanchit/Visus" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/CodeWith-Sanchit/Visus/blob/main/README.md" target="_blank" rel="noopener">README</a>
-          <a href="https://sonus.sanchitgupta.com/" target="_blank" rel="noopener">Sonus</a>
-          <a href="https://github.com/CodeWith-Sanchit/Visus/issues" target="_blank" rel="noopener">Issues</a>
+          <span><strong>Visus</strong> — Independent open-source project by <a href="https://sanchitgupta.com" target="_blank" rel="noopener">Sanchit Gupta</a> · <a href="https://github.com/CodeWith-Sanchit/Visus/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a></span>
         </div>
       </div>
     </div>

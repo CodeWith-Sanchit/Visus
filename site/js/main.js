@@ -361,8 +361,9 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
   function syncThemeLabel() {
     if (!themeToggle) return;
     const isDark = rootEl.getAttribute("data-theme") !== "paper";
-    themeToggle.textContent = isDark ? "Paper" : "Dark";
-    themeToggle.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
+    const label = isDark ? "Switch to light theme" : "Switch to dark theme";
+    themeToggle.setAttribute("aria-label", label);
+    themeToggle.setAttribute("title", label);
   }
   syncThemeLabel();
 
