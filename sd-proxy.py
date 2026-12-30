@@ -99,6 +99,21 @@ def _cmd(diffusion, llm, vae, steps, extra=()):
     ]
 
 
+DEFAULT_FLUX3_TEXT_ENCODER = "Qwen3VL-4B-Instruct-Q4_K_M.gguf"
+FLUX3_TEXT_ENCODER = (
+    os.environ.get("SD_FLUX3_TEXT_ENCODER", "").strip() or DEFAULT_FLUX3_TEXT_ENCODER
+)
+
+
+def _flux3_text_encoder_path(env=None):
+    env = os.environ if env is None else env
+    override = env.get("SD_FLUX3_TEXT_ENCODER", "").strip()
+    value = override or DEFAULT_FLUX3_TEXT_ENCODER
+    if os.path.isabs(value):
+        return value
+    return _model_path("text_encoders", value)
+
+
 # Bifrost-facing model name -> sd-server profile. Only one profile is
 # loaded at a time; a request naming another stops the child and
 # respawns it with that profile. Unknown/missing names use the default.
@@ -117,8 +132,7 @@ PROFILES = {
     ),
     "sd-flux3": _cmd(
         _model_path("diffusion_models", "flux3-image-klein-Q8_0.gguf"),
-        # Backup original TE: Qwen3VL-4B-Instruct-Q4_K_M.gguf
-        _model_path("text_encoders", "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"),
+        _flux3_text_encoder_path(),
         _model_path("vae", "ae.safetensors"),
         steps=16,
         extra=("--sampling-method", "euler"),

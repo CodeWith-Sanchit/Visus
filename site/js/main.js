@@ -41,7 +41,7 @@
       steps: "16 steps (CFG 1.0, euler)",
       speed: "~65s cold (512²)",
       quant: "Q8_0 (5.7 GiB)",
-      encoder: "Qwen3-VL-4B-Instruct (Q4_K)",
+      encoder: "Qwen3VL-4B-Instruct-Q4_K_M",
       vae: "ae.safetensors (FLUX.2)",
       repo: "leejet/flux-3-image-klein-GGUF"
     }

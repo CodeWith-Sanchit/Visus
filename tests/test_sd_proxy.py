@@ -145,6 +145,12 @@ def test_profile_cmds():
         assert any(diffusion in part for part in cmd), (name, cmd)
         assert cmd[cmd.index("--steps") + 1] == steps, (name, cmd)
         assert cmd[cmd.index("--cfg-scale") + 1] == "1.0", (name, cmd)
+    # Default FLUX.3 text encoder matches README/site/downloader
+    assert m._flux3_text_encoder_path({}).endswith("Qwen3VL-4B-Instruct-Q4_K_M.gguf")
+    assert m._flux3_text_encoder_path({"SD_FLUX3_TEXT_ENCODER": "custom.gguf"}).endswith(
+        os.path.join("text_encoders", "custom.gguf")
+    )
+    assert m._flux3_text_encoder_path({"SD_FLUX3_TEXT_ENCODER": "/opt/models/te.gguf"}) == "/opt/models/te.gguf"
 
 
 def test_ensure_child_switches_profile():
