@@ -229,11 +229,11 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
   });
 
   // ---------------------------------------------------------------------------
-  // Sample Gallery (all 5 generated locally with Visus sd-flux3) & Lightbox
+  // Sample Gallery (4 WebP samples generated locally with Visus sd-flux3) & Lightbox
   // ---------------------------------------------------------------------------
   const SAMPLES = [
     {
-      src: "assets/sample-bookshop.png",
+      src: "assets/sample-bookshop.webp",
       alt: "Minimalist Japanese bookshop storefront at twilight with a glowing cyan neon VISUS sign, generated locally with Visus sd-flux3",
       tag: "sd-flux3",
       meta: "52.9s · 512×512",
@@ -241,7 +241,7 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
       spec: "FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 4202"
     },
     {
-      src: "assets/sample-prism.png",
+      src: "assets/sample-prism.webp",
       alt: "Clear optical glass triangular prism refracting cyan, indigo, and magenta caustics on dark paper, generated locally with Visus sd-flux3",
       tag: "sd-flux3",
       meta: "74.2s · 512×512",
@@ -249,7 +249,7 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
       spec: "FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 4201"
     },
     {
-      src: "assets/sample-espresso.png",
+      src: "assets/sample-espresso.webp",
       alt: "Matte charcoal ceramic espresso cup and saucer on dark slate with subtle steam, generated locally with Visus sd-flux3",
       tag: "sd-flux3",
       meta: "71.0s · 512×512",
@@ -257,20 +257,12 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
       spec: "FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 4203"
     },
     {
-      src: "assets/sample-alpine.png",
+      src: "assets/sample-alpine.webp",
       alt: "Misty alpine lake at sunrise with snow-dusted peaks reflecting in still water, generated locally with Visus sd-flux3",
       tag: "sd-flux3",
       meta: "56.4s · 512×512",
       title: "Misty alpine mirror",
       spec: "FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 4204"
-    },
-    {
-      src: "assets/sample-flux3-fox.png",
-      alt: "Red fox generated locally with Visus using FLUX.3 Image Klein at 512x512",
-      tag: "sd-flux3",
-      meta: "67.9s · 512×512",
-      title: "Prompt: “A ref fox”",
-      spec: "FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 6419007540172536185"
     }
   ];
 
@@ -370,8 +362,32 @@ curl -s "http://127.0.0.1:3921/api/postprocess?raw=1" \\
     if (!themeToggle) return;
     const isDark = rootEl.getAttribute("data-theme") !== "paper";
     themeToggle.textContent = isDark ? "Paper" : "Dark";
+    themeToggle.setAttribute("aria-label", isDark ? "Switch to light theme" : "Switch to dark theme");
   }
   syncThemeLabel();
+
+  // Accessible mobile navigation menu
+  const menuToggle = document.getElementById("mobile-menu-toggle");
+  const primaryNav = document.getElementById("primary-nav");
+  if (menuToggle && primaryNav) {
+    function setMenuOpen(open) {
+      primaryNav.classList.toggle("is-open", open);
+      menuToggle.setAttribute("aria-expanded", open ? "true" : "false");
+      menuToggle.setAttribute("aria-label", open ? "Close navigation menu" : "Open navigation menu");
+    }
+    menuToggle.addEventListener("click", () => {
+      setMenuOpen(!primaryNav.classList.contains("is-open"));
+    });
+    primaryNav.querySelectorAll("a").forEach((link) => {
+      link.addEventListener("click", () => setMenuOpen(false));
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && primaryNav.classList.contains("is-open")) {
+        setMenuOpen(false);
+        menuToggle.focus();
+      }
+    });
+  }
 
   if (themeToggle) {
     themeToggle.addEventListener("click", () => {

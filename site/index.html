@@ -6,7 +6,7 @@
   <title>Visus — Imagine freely</title>
   <meta name="description" content="On-demand local image generation via stable-diffusion.cpp behind a tiny ~15 MB proxy. OpenAI-compatible API, 10 MCP tools, FLUX.2 Klein, Z-Image Turbo, and FLUX.3 Image Klein." />
   <link rel="canonical" href="https://visus.sanchitgupta.com/" />
-  <link rel="icon" type="image/jpeg" href="assets/logo.jpg" />
+  <link rel="icon" type="image/jpeg" href="assets/logo-sm.jpg" />
 
   <!-- Open Graph / Social -->
   <meta property="og:type" content="website" />
@@ -33,10 +33,10 @@
   <header class="site-header">
     <div class="container header-inner">
       <a href="#" class="brand" aria-label="Visus Home">
-        <img src="assets/logo.jpg" alt="" class="brand-logo" width="28" height="28" />
+        <img src="assets/logo-sm.webp" alt="" class="brand-logo" width="28" height="28" />
         <span class="brand-name">Visus</span>
       </a>
-      <nav class="nav-links" aria-label="Primary">
+      <nav id="primary-nav" class="nav-links" aria-label="Primary">
         <a href="#idea">Idea</a>
         <a href="#models">Models</a>
         <a href="#output">Output</a>
@@ -45,11 +45,18 @@
         <a href="#quickstart">Start</a>
       </nav>
       <div class="header-actions">
-        <button id="theme-toggle" class="btn btn-ghost mono" type="button" aria-label="Switch color theme" title="Switch Dark / Paper theme">Paper</button>
-        <a href="https://github.com/CodeWith-Sanchit/Visus" class="btn btn-ghost" target="_blank" rel="noopener">
+        <button id="theme-toggle" class="btn btn-ghost mono" type="button" aria-label="Switch to light theme" title="Switch Dark / Paper theme">Paper</button>
+        <a href="https://github.com/CodeWith-Sanchit/Visus" class="btn btn-ghost header-github" target="_blank" rel="noopener">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
-          GitHub
+          <span class="github-label">GitHub</span>
         </a>
+        <button id="mobile-menu-toggle" class="btn btn-ghost mobile-menu-btn" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="Open navigation menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
       </div>
     </div>
   </header>
@@ -108,6 +115,26 @@
             </div>
           </div>
         </div>
+      </div>
+
+      <!-- Above-the-fold preview strip of real locally generated output -->
+      <div class="container hero-samples" aria-label="Sample images generated locally with Visus">
+        <a href="#output" class="hero-sample-card">
+          <img src="assets/sample-bookshop.webp" alt="Minimalist Japanese bookshop storefront at twilight" width="512" height="512" />
+          <span class="mono hero-sample-cap">sd-flux3 · 52.9s</span>
+        </a>
+        <a href="#output" class="hero-sample-card">
+          <img src="assets/sample-prism.webp" alt="Optical glass prism refracting caustics on dark paper" width="512" height="512" />
+          <span class="mono hero-sample-cap">sd-flux3 · 74.2s</span>
+        </a>
+        <a href="#output" class="hero-sample-card">
+          <img src="assets/sample-espresso.webp" alt="Matte ceramic espresso cup on dark slate" width="512" height="512" />
+          <span class="mono hero-sample-cap">sd-flux3 · 71.0s</span>
+        </a>
+        <a href="#output" class="hero-sample-card">
+          <img src="assets/sample-alpine.webp" alt="Misty alpine lake reflecting peaks at sunrise" width="512" height="512" />
+          <span class="mono hero-sample-cap">sd-flux3 · 56.4s</span>
+        </a>
       </div>
     </section>
 
@@ -185,7 +212,7 @@
             <div class="sample-card">
               <div class="sample-stage">
                 <button type="button" class="sample-img-btn" id="open-lightbox" aria-label="Inspect full-resolution sample image">
-                  <img id="sample-main-img" src="assets/sample-flux3-fox.png" alt="Red fox generated locally with Visus using FLUX.3 Image Klein at 512x512" class="sample-img" width="512" height="512" />
+                  <img id="sample-main-img" src="assets/sample-bookshop.webp" alt="Minimalist Japanese bookshop storefront at twilight generated locally with Visus" class="sample-img" width="512" height="512" loading="lazy" />
                   <span class="zoom-badge mono">Inspect ↗</span>
                 </button>
                 <button type="button" class="sample-nav prev" id="sample-prev" aria-label="Previous example">‹</button>
@@ -194,11 +221,11 @@
               <div class="sample-meta">
                 <div class="sample-meta-top">
                   <span class="mono tag-cyan" id="sample-tag">sd-flux3</span>
-                  <span class="mono sample-time" id="sample-counter">1 / 5 · 67.9s · 512×512</span>
+                  <span class="mono sample-time" id="sample-counter">1 / 4 · 52.9s · 512×512</span>
                 </div>
-                <h3 id="sample-title">Prompt: “A ref fox”</h3>
+                <h3 id="sample-title">Twilight bookshop storefront</h3>
                 <p class="mono sample-spec" id="sample-spec">
-                  FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 6419007540172536185
+                  FLUX.3 Image Klein · 16 steps · CFG 1.0 · euler · seed 4202
                 </p>
               </div>
             </div>
@@ -325,6 +352,7 @@
             <pre class="start-pre"><code id="local-cmd">git clone https://github.com/CodeWith-Sanchit/Visus.git
 cd Visus
 python3 installer/build_sd_cpp.py
+python3 installer/download_models.py --model sd-cpp-local
 ./start.sh
 ./status.sh</code></pre>
             <p class="start-note">
@@ -337,12 +365,12 @@ python3 installer/build_sd_cpp.py
               <span class="mono">DAY-TO-DAY OPERATIONS</span>
               <button class="copy-btn mono" data-copy-target="ops-cmd" type="button">Copy</button>
             </div>
-            <pre class="start-pre"><code id="ops-cmd">./status.sh --probe          # check /v1/models (spawns engine)
+            <pre class="start-pre"><code id="ops-cmd">./status.sh --probe          # check /v1/models (no spawn)
 tail -f logs/sd-proxy.log    # spawn / idle-stop events
 tail -f logs/sd-server.log   # sampling progress
 ./stop.sh                    # stop proxy + sd-server now</code></pre>
             <p class="start-note">
-              Environment knobs: <code>SD_IDLE_TIMEOUT</code> (default <code>60</code>s), <code>SD_PORT</code> (<code>3921</code>), <code>SD_CHILD_PORT</code> (<code>3922</code>), and <code>SD_SERVER_PATH</code>.
+              Environment knobs: <code>SD_HOST</code> (default <code>127.0.0.1</code>), <code>SD_API_KEY</code> (optional Bearer token), <code>SD_IDLE_TIMEOUT</code> (<code>60</code>s), <code>SD_PORT</code> (<code>3921</code>), <code>SD_CHILD_PORT</code> (<code>3922</code>), and <code>SD_FLUX3_TEXT_ENCODER</code>.
             </p>
           </div>
         </div>
@@ -378,7 +406,7 @@ tail -f logs/sd-server.log   # sampling progress
       </div>
       <div class="footer-bottom">
         <div class="footer-brand">
-          <img src="assets/logo.jpg" alt="" width="20" height="20" class="brand-logo" />
+          <img src="assets/logo-sm.webp" alt="" width="20" height="20" class="brand-logo" loading="lazy" />
           <span><strong>Visus</strong> — Sibling of <a href="https://sonus.sanchitgupta.com/" target="_blank" rel="noopener">Sonus</a> · Built by <a href="https://sanchitgupta.com" target="_blank" rel="noopener">Sanchit Gupta</a></span>
         </div>
         <div class="footer-links mono">
@@ -396,8 +424,8 @@ tail -f logs/sd-server.log   # sampling progress
     <button type="button" class="lightbox-close mono" id="close-lightbox" aria-label="Close preview">Esc ×</button>
     <button type="button" class="lightbox-nav prev" id="lightbox-prev" aria-label="Previous image">‹</button>
     <button type="button" class="lightbox-nav next" id="lightbox-next" aria-label="Next image">›</button>
-    <img id="lightbox-img" src="assets/sample-flux3-fox.png" alt="Red fox generated locally with Visus using FLUX.3 Image Klein" />
-    <p class="mono lightbox-caption" id="lightbox-caption">sd-flux3 · FLUX.3 Image Klein · 16 steps · 512×512 · 67.9s</p>
+    <img id="lightbox-img" src="assets/sample-bookshop.webp" alt="Minimalist Japanese bookshop storefront at twilight generated locally with Visus" width="512" height="512" loading="lazy" />
+    <p class="mono lightbox-caption" id="lightbox-caption">sd-flux3 · Twilight bookshop storefront · 16 steps · 512×512 · 52.9s</p>
   </div>
 
   <script src="js/main.js"></script>
