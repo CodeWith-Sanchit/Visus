@@ -1,5 +1,7 @@
 # Visus
 
+[![Website](https://img.shields.io/badge/website-visus.sanchitgupta.com-58a6ff)](https://visus.sanchitgupta.com/)
+
 On-demand local image generation for the Bifrost gateway, on the Mac mini.
 (Sibling of [Sonus](https://github.com/guptasanchit90/sonus) for audio —
 Latin *visus* = sight.)
