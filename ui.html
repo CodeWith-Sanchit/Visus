@@ -1021,6 +1021,43 @@
 
 <script>
 "use strict";
+(() => {
+  const KEY_STORAGE = "visus-api-key";
+  const origFetch = window.fetch.bind(window);
+  let prompting = false;
+  function getApiKey() {
+    try { return localStorage.getItem(KEY_STORAGE) || ""; } catch { return ""; }
+  }
+  function setApiKey(v) {
+    try {
+      if (v) localStorage.setItem(KEY_STORAGE, v);
+      else localStorage.removeItem(KEY_STORAGE);
+    } catch {}
+  }
+  window.fetch = async (input, init = {}) => {
+    const urlStr = typeof input === "string" ? input : (input && input.url) || "";
+    const isSameOrigin = urlStr.startsWith("/") || urlStr.startsWith(window.location.origin);
+    if (!isSameOrigin) return origFetch(input, init);
+    const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
+    const key = getApiKey();
+    if (key && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${key}`);
+    let resp = await origFetch(input, { ...init, headers });
+    if (resp.status === 401 && !prompting) {
+      prompting = true;
+      try {
+        const entered = window.prompt("This Visus proxy requires SD_API_KEY. Enter Bearer token:");
+        if (entered && entered.trim()) {
+          setApiKey(entered.trim());
+          headers.set("Authorization", `Bearer ${entered.trim()}`);
+          resp = await origFetch(input, { ...init, headers });
+        }
+      } finally {
+        prompting = false;
+      }
+    }
+    return resp;
+  };
+})();
 const $ = (id) => document.getElementById(id);
 function setStatus(el, text, state = "info") {
   el.textContent = text;

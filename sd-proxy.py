@@ -13,6 +13,7 @@ autostart/launchd.
 """
 import base64
 import collections
+import hmac
 import http.client
 import json
 import os
@@ -29,6 +30,7 @@ import zipfile
 from email.parser import BytesParser
 from email.policy import default as email_default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -71,8 +73,11 @@ HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "genera
 PRESETS_FILE = os.environ.get("SD_PRESETS_FILE") or os.path.join(BASE_DIR, "presets.json")
 HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
 HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
+PROXY_HOST = os.environ.get("SD_HOST", "127.0.0.1").strip() or "127.0.0.1"
 PROXY_PORT = _env_int("SD_PORT", 3921)
 CHILD_PORT = _env_int("SD_CHILD_PORT", 3922)
+API_KEY = os.environ.get("SD_API_KEY", "")
+MAX_BODY_BYTES = _env_int("SD_MAX_BODY_BYTES", 50 * 1024 * 1024)
 IDLE_TIMEOUT = int(os.environ.get("SD_IDLE_TIMEOUT", "60"))
 WAIT_TIMEOUT = _env_int("SD_WAIT_TIMEOUT", 180)
 STARTUP_TIMEOUT = _env_int("SD_STARTUP_TIMEOUT", 120)
@@ -1223,22 +1228,108 @@ def _extract_requested_model(body, content_type=""):
     return None
 
 
+def _is_loopback_host(host):
+    return (host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+
+def _extract_bearer_token(headers):
+    auth = headers.get("Authorization") or headers.get("authorization") or ""
+    if not auth:
+        return None
+    parts = auth.split(None, 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer":
+        return parts[1].strip()
+    return None
+
+
+def _origin_matches_host(origin, host):
+    if not origin:
+        return True
+    if not host:
+        return False
+    origin = origin.strip()
+    if origin.lower() == "null":
+        return False
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    return parsed.netloc.lower() == host.strip().lower()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def _send(self, payload, content_type, status=200):
+    def _send(self, payload, content_type, status=200, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
-    def _send_json(self, status, payload):
-        self._send(payload, "application/json", status)
+    def _send_json(self, status, payload, extra_headers=None):
+        self._send(payload, "application/json", status, extra_headers=extra_headers)
+
+    def _check_auth(self):
+        """Enforce SD_API_KEY (Bearer token, constant-time compare) when set."""
+        expected = API_KEY
+        if not expected:
+            return True
+        provided = _extract_bearer_token(self.headers)
+        if provided and hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
+            return True
+        self._send_json(
+            401,
+            b'{"error":{"message":"unauthorized: valid Authorization Bearer token required"}}',
+            extra_headers={"WWW-Authenticate": "Bearer"},
+        )
+        return False
+
+    def _check_origin(self):
+        """Reject cross-origin state-changing requests based on the Origin header."""
+        origin = self.headers.get("Origin") or self.headers.get("origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host") or self.headers.get("host") or ""
+        if _origin_matches_host(origin, host):
+            return True
+        self._send_json(
+            403,
+            b'{"error":{"message":"forbidden: cross-origin request rejected"}}',
+        )
+        return False
+
+    def _read_body(self):
+        """Read request body up to MAX_BODY_BYTES; return bytes, or None if an error response was sent."""
+        raw_len = self.headers.get("Content-Length")
+        if not raw_len:
+            return b""
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self._send_json(400, b'{"error":{"message":"invalid Content-Length"}}')
+            return None
+        if length < 0:
+            self._send_json(400, b'{"error":{"message":"invalid Content-Length"}}')
+            return None
+        if length > MAX_BODY_BYTES:
+            self._send_json(
+                413,
+                json.dumps({"error": {"message": f"request body too large (limit {MAX_BODY_BYTES} bytes)"}}).encode(),
+            )
+            return None
+        return self.rfile.read(length) if length else b""
 
     def _proxy(self, method):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length) if length else None
+        body = self._read_body()
+        if body is None:
+            return
+        body = body if body else None
         requested_model = _extract_requested_model(body, self.headers.get("Content-Type") or "")
         if _acquire_child is not _REAL_ACQUIRE_CHILD:
             ok, status_code, err_msg = _acquire_child(requested_model)
@@ -1309,15 +1400,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(404, b'{"error":{"message":"logo.jpg missing"}}')
             return
         if path == "/api/status":
+            if not self._check_auth():
+                return
             self._send_json(200, json.dumps(status_payload()).encode())
             return
         if path == "/api/presets":
+            if not self._check_auth():
+                return
             self._send_json(200, json.dumps({"items": load_presets()}).encode())
             return
         if path == "/api/history":
+            if not self._check_auth():
+                return
             self._send_json(200, json.dumps({"items": list_history()}).encode())
             return
         if path.startswith("/api/history/img/"):
+            if not self._check_auth():
+                return
             filename = path[len("/api/history/img/"):]
             img_path = _history_image_path(filename)
             if not img_path or not os.path.isfile(img_path):
@@ -1327,6 +1426,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(f.read(), "image/png")
             return
         if path.startswith("/api/history/") and path.endswith("/image.png"):
+            if not self._check_auth():
+                return
             item_id = path[len("/api/history/"):-len("/image.png")]
             img_path, _ = _history_paths(item_id)
             if not img_path or not os.path.isfile(img_path):
@@ -1336,9 +1437,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(f.read(), "image/png")
             return
         if path == "/v1/models":
+            if not self._check_auth():
+                return
             self._send_json(200, json.dumps(models_payload()).encode())
             return
         if path.startswith("/v1/models/"):
+            if not self._check_auth():
+                return
             model_id = path[len("/v1/models/"):]
             entry = next((x for x in models_payload()["data"] if x["id"] == model_id), None)
             if entry:
@@ -1347,15 +1452,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(404, b'{"error":{"message":"model not found"}}')
             return
         if path in PROXY_GET_PATHS:
+            if not self._check_auth():
+                return
             self._proxy("GET")
             return
         self._send_json(404, b'{"error":{"message":"not found"}}')
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if not self._check_origin():
+            return
+        if not self._check_auth():
+            return
         if path == "/api/presets":
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 payload = json.loads(body) if body else {}
                 item = save_preset(payload)
@@ -1364,8 +1476,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path == "/api/history":
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 payload = json.loads(body)
                 item = save_history(payload)
@@ -1374,8 +1487,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path == "/api/history/prune":
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 opts = json.loads(body) if body else {}
                 res = prune_history(
@@ -1388,8 +1502,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path == "/api/export-pack":
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 img_bytes, opts = _parse_postprocess_body(body, self.headers.get("Content-Type") or "")
                 variants = export_pack(img_bytes, opts)
@@ -1434,8 +1549,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path in ("/api/unload", "/api/cleanup"):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             force = False
             if body:
                 try:
@@ -1466,14 +1582,19 @@ class Handler(BaseHTTPRequestHandler):
             }).encode())
             return
         if path == "/mcp":
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 if BASE_DIR not in sys.path:
                     sys.path.insert(0, BASE_DIR)
                 import mcp_server
                 msg = json.loads(body)
-                resp = mcp_server.handle_mcp_rpc(msg, base_url=f"http://127.0.0.1:{PROXY_PORT}")
+                resp = mcp_server.handle_mcp_rpc(
+                    msg,
+                    base_url=f"http://127.0.0.1:{PROXY_PORT}",
+                    api_key=API_KEY,
+                )
                 if resp is None:
                     self.send_response(202)
                     self.send_header("Content-Length", "0")
@@ -1485,8 +1606,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, json.dumps(err).encode())
             return
         if path in ("/api/postprocess", "/api/export", "/api/upscale", "/api/remove-bg"):
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(length) if length else b""
+            body = self._read_body()
+            if body is None:
+                return
             try:
                 img_bytes, opts = _parse_postprocess_body(body, self.headers.get("Content-Type") or "")
                 if path == "/api/upscale" and "upscale" not in opts:
@@ -1523,6 +1645,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = self.path.split("?", 1)[0]
+        if not self._check_origin():
+            return
+        if not self._check_auth():
+            return
         if path == "/api/history":
             cleared = clear_history()
             self._send_json(200, json.dumps({"cleared": cleared}).encode())
@@ -1561,5 +1687,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _handle_term)
     signal.signal(signal.SIGINT, _handle_term)
     threading.Thread(target=reaper, daemon=True).start()
-    log(f"sd-proxy listening on {PROXY_PORT}, idle timeout {IDLE_TIMEOUT}s")
-    ThreadingHTTPServer(("0.0.0.0", PROXY_PORT), Handler).serve_forever()
+    if not _is_loopback_host(PROXY_HOST) and not API_KEY:
+        log(f"WARNING: listening on {PROXY_HOST}:{PROXY_PORT} without SD_API_KEY — anyone on the network can generate images or delete history")
+    log(f"sd-proxy listening on {PROXY_HOST}:{PROXY_PORT}, idle timeout {IDLE_TIMEOUT}s")
+    ThreadingHTTPServer((PROXY_HOST, PROXY_PORT), Handler).serve_forever()

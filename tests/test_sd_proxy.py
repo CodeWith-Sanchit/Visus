@@ -982,6 +982,88 @@ def test_startup_does_not_block_status_and_failure_cleans_up():
         m.http.client.HTTPConnection = orig_conn
 
 
+def test_network_security_host_auth_origin_and_body_limit():
+    _reset()
+    orig_key = m.API_KEY
+    orig_limit = m.MAX_BODY_BYTES
+    try:
+        # 1. Default host is loopback
+        assert m._is_loopback_host("127.0.0.1") is True
+        assert m._is_loopback_host("localhost") is True
+        assert m._is_loopback_host("::1") is True
+        assert m._is_loopback_host("0.0.0.0") is False
+        assert m._is_loopback_host("192.168.1.50") is False
+
+        # 2. SD_API_KEY enforced on API and /mcp routes (constant-time), UI stays accessible
+        m.API_KEY = "super-secret-key"
+        h_ui = _handler("/")
+        h_ui.do_GET()
+        assert h_ui.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+        h_no_auth = _handler("/api/status")
+        h_no_auth.do_GET()
+        assert h_no_auth.wfile.getvalue().startswith(b"HTTP/1.1 401")
+        assert b"WWW-Authenticate: Bearer" in h_no_auth.wfile.getvalue()
+
+        h_bad_auth = _handler("/v1/models")
+        h_bad_auth.headers = {"Authorization": "Bearer wrong-key"}
+        h_bad_auth.do_GET()
+        assert h_bad_auth.wfile.getvalue().startswith(b"HTTP/1.1 401")
+
+        h_ok_auth = _handler("/v1/models")
+        h_ok_auth.headers = {"Authorization": "Bearer super-secret-key"}
+        h_ok_auth.do_GET()
+        assert h_ok_auth.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+        mcp_body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
+        h_mcp_no = _handler("/mcp")
+        h_mcp_no.command = "POST"
+        h_mcp_no.headers = {"Content-Length": str(len(mcp_body))}
+        h_mcp_no.rfile = io.BytesIO(mcp_body)
+        h_mcp_no.do_POST()
+        assert h_mcp_no.wfile.getvalue().startswith(b"HTTP/1.1 401")
+
+        h_mcp_ok = _handler("/mcp")
+        h_mcp_ok.command = "POST"
+        h_mcp_ok.headers = {"Content-Length": str(len(mcp_body)), "Authorization": "Bearer super-secret-key"}
+        h_mcp_ok.rfile = io.BytesIO(mcp_body)
+        h_mcp_ok.do_POST()
+        assert h_mcp_ok.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+        # 3. Cross-origin state-changing requests rejected with 403
+        m.API_KEY = ""
+        h_csrf_post = _handler("/api/unload")
+        h_csrf_post.command = "POST"
+        h_csrf_post.headers = {"Origin": "https://evil.example", "Host": "127.0.0.1:3921"}
+        h_csrf_post.do_POST()
+        assert h_csrf_post.wfile.getvalue().startswith(b"HTTP/1.1 403")
+
+        h_csrf_del = _handler("/api/history")
+        h_csrf_del.command = "DELETE"
+        h_csrf_del.headers = {"Origin": "null", "Host": "127.0.0.1:3921"}
+        h_csrf_del.do_DELETE()
+        assert h_csrf_del.wfile.getvalue().startswith(b"HTTP/1.1 403")
+
+        h_same_origin = _handler("/api/unload")
+        h_same_origin.command = "POST"
+        h_same_origin.headers = {"Origin": "http://127.0.0.1:3921", "Host": "127.0.0.1:3921"}
+        h_same_origin.do_POST()
+        assert h_same_origin.wfile.getvalue().startswith(b"HTTP/1.1 200")
+
+        # 4. Request body size limit returns 413
+        m.MAX_BODY_BYTES = 16
+        big = b"x" * 32
+        h_big = _handler("/api/presets")
+        h_big.command = "POST"
+        h_big.headers = {"Content-Length": str(len(big))}
+        h_big.rfile = io.BytesIO(big)
+        h_big.do_POST()
+        assert h_big.wfile.getvalue().startswith(b"HTTP/1.1 413")
+    finally:
+        m.API_KEY = orig_key
+        m.MAX_BODY_BYTES = orig_limit
+
+
 def test_presets_crud_and_profile_availability():
     _reset()
     payload = m.status_payload()
@@ -1063,6 +1145,7 @@ if __name__ == "__main__":
         test_switch_wait_timeout_returns_503,
         test_forced_unload_during_job_stops_child,
         test_startup_does_not_block_status_and_failure_cleans_up,
+        test_network_security_host_auth_origin_and_body_limit,
         test_presets_crud_and_profile_availability,
     ):
         test()

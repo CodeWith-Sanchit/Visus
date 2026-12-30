@@ -17,6 +17,7 @@ import urllib.request
 import uuid
 
 DEFAULT_VISUS_URL = os.environ.get("VISUS_URL", "http://127.0.0.1:3921").rstrip("/")
+DEFAULT_API_KEY = os.environ.get("SD_API_KEY") or os.environ.get("VISUS_API_KEY") or ""
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOLS = [
@@ -183,9 +184,15 @@ TOOLS = [
 ]
 
 
-def _http_json(base_url, method, path, payload=None, timeout=900):
+def _auth_headers(api_key=None):
+    key = DEFAULT_API_KEY if api_key is None else api_key
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def _http_json(base_url, method, path, payload=None, timeout=900, api_key=None):
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"} if payload is not None else {}
+    headers.update(_auth_headers(api_key))
     req = urllib.request.Request(f"{base_url}{path}", data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -195,7 +202,7 @@ def _http_json(base_url, method, path, payload=None, timeout=900):
         raise RuntimeError(f"HTTP {e.code}: {err_body}")
 
 
-def _http_multipart(base_url, path, fields, files, timeout=900):
+def _http_multipart(base_url, path, fields, files, timeout=900, api_key=None):
     boundary = f"----VisusMCP{uuid.uuid4().hex}"
     chunks = []
     for k, v in fields.items():
@@ -209,10 +216,12 @@ def _http_multipart(base_url, path, fields, files, timeout=900):
         )
     chunks.append(f"--{boundary}--\r\n".encode())
     body = b"".join(chunks)
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    headers.update(_auth_headers(api_key))
     req = urllib.request.Request(
         f"{base_url}{path}",
         data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -223,7 +232,7 @@ def _http_multipart(base_url, path, fields, files, timeout=900):
         raise RuntimeError(f"HTTP {e.code}: {err_body}")
 
 
-def _load_input_image(base_url, args):
+def _load_input_image(base_url, args, api_key=None):
     if args.get("b64_json"):
         b64 = args["b64_json"]
         if "," in b64 and b64.startswith("data:"):
@@ -235,15 +244,18 @@ def _load_input_image(base_url, args):
         return base64.b64encode(raw).decode("ascii"), raw
     if args.get("image_url"):
         url = args["image_url"]
+        headers = {}
         if url.startswith("/"):
             url = f"{base_url}{url}"
-        with urllib.request.urlopen(url, timeout=30) as resp:
+            headers.update(_auth_headers(api_key))
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=30) as resp:
             raw = resp.read()
         return base64.b64encode(raw).decode("ascii"), raw
     raise ValueError("One of image_path, b64_json, or image_url is required")
 
 
-def _maybe_save_and_record(base_url, args, b64, meta_extra):
+def _maybe_save_and_record(base_url, args, b64, meta_extra, api_key=None):
     saved_path = None
     if args.get("save_to_path"):
         out_path = os.path.abspath(args["save_to_path"])
@@ -254,20 +266,20 @@ def _maybe_save_and_record(base_url, args, b64, meta_extra):
     history_info = None
     if args.get("save_to_history", True):
         try:
-            history_info = _http_json(base_url, "POST", "/api/history", {**meta_extra, "b64_json": b64}, timeout=30)
+            history_info = _http_json(base_url, "POST", "/api/history", {**meta_extra, "b64_json": b64}, timeout=30, api_key=api_key)
         except Exception:
             pass
     return saved_path, history_info
 
 
-def _call_tool(name, args, base_url):
+def _call_tool(name, args, base_url, api_key=None):
     args = args or {}
     if name == "visus_status":
-        status = _http_json(base_url, "GET", "/api/status", timeout=10)
+        status = _http_json(base_url, "GET", "/api/status", timeout=10, api_key=api_key)
         return {"content": [{"type": "text", "text": json.dumps(status, indent=2)}]}
 
     if name == "visus_unload":
-        res = _http_json(base_url, "POST", "/api/unload", {"force": bool(args.get("force", False))}, timeout=15)
+        res = _http_json(base_url, "POST", "/api/unload", {"force": bool(args.get("force", False))}, timeout=15, api_key=api_key)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]}
 
     if name == "visus_generate_image":
@@ -277,7 +289,7 @@ def _call_tool(name, args, base_url):
         for k in ("steps", "cfg_scale", "seed", "sampling_method", "scheduler", "negative_prompt"):
             if args.get(k) is not None:
                 payload[k] = args[k]
-        res = _http_json(base_url, "POST", "/v1/images/generations", payload)
+        res = _http_json(base_url, "POST", "/v1/images/generations", payload, api_key=api_key)
         item = (res.get("data") or [{}])[0]
         b64 = item.get("b64_json")
         if not b64:
@@ -288,7 +300,7 @@ def _call_tool(name, args, base_url):
             "seed": args.get("seed"), "sampling_method": args.get("sampling_method") or "",
             "scheduler": args.get("scheduler") or "", "negative_prompt": args.get("negative_prompt") or "",
             "generation_info": item.get("generation_info") or "",
-        })
+        }, api_key=api_key)
         summary = {"model": model, "size": size, "saved_to_path": saved_path, "history": hist}
         return {"content": [
             {"type": "text", "text": json.dumps(summary, indent=2)},
@@ -296,7 +308,7 @@ def _call_tool(name, args, base_url):
         ]}
 
     if name == "visus_img2img":
-        b64_in, _ = _load_input_image(base_url, args)
+        b64_in, _ = _load_input_image(base_url, args, api_key=api_key)
         model = args.get("model") or "sd-cpp-local"
         size = args.get("size") or "512x512"
         w, h = (int(x) for x in size.split("x", 1))
@@ -318,7 +330,7 @@ def _call_tool(name, args, base_url):
             payload["sampler_name"] = args["sampling_method"]
         if args.get("scheduler"):
             payload["scheduler"] = args["scheduler"]
-        res = _http_json(base_url, "POST", "/sdapi/v1/img2img", payload)
+        res = _http_json(base_url, "POST", "/sdapi/v1/img2img", payload, api_key=api_key)
         b64 = (res.get("images") or [None])[0]
         if not b64:
             raise RuntimeError("sd-server returned no image")
@@ -326,7 +338,7 @@ def _call_tool(name, args, base_url):
             "prompt": args["prompt"], "model": model, "size": size, "strength": strength,
             "ref_b64_json": b64_in, "steps": args.get("steps"),
             "generation_info": res.get("info") if isinstance(res.get("info"), str) else json.dumps(res.get("info") or {}),
-        })
+        }, api_key=api_key)
         summary = {"model": model, "size": size, "denoising_strength": strength, "saved_to_path": saved_path, "history": hist}
         return {"content": [
             {"type": "text", "text": json.dumps(summary, indent=2)},
@@ -337,7 +349,7 @@ def _call_tool(name, args, base_url):
         model = args.get("model") or "sd-cpp-local"
         if model == "sd-zimage":
             raise ValueError("Z-Image Turbo (sd-zimage) does not support reference-edit mode; use visus_img2img instead.")
-        b64_in, raw_in = _load_input_image(base_url, args)
+        b64_in, raw_in = _load_input_image(base_url, args, api_key=api_key)
         size = args.get("size") or "512x512"
         extra = {k: args[k] for k in ("steps", "cfg_scale", "seed", "sampling_method", "scheduler", "negative_prompt") if args.get(k) is not None}
         prompt = f"{args['prompt']}\n<sd_cpp_extra_args>{json.dumps(extra)}</sd_cpp_extra_args>" if extra else args["prompt"]
@@ -345,6 +357,7 @@ def _call_tool(name, args, base_url):
             base_url, "/v1/images/edits",
             {"model": model, "size": size, "n": "1", "prompt": prompt},
             [("image[]", "input.png", "image/png", raw_in)],
+            api_key=api_key,
         )
         item = (res.get("data") or [{}])[0]
         b64 = item.get("b64_json")
@@ -353,7 +366,7 @@ def _call_tool(name, args, base_url):
         saved_path, hist = _maybe_save_and_record(base_url, args, b64, {
             "prompt": args["prompt"], "model": model, "size": size,
             "ref_b64_json": b64_in, "generation_info": item.get("generation_info") or "",
-        })
+        }, api_key=api_key)
         summary = {"model": model, "size": size, "saved_to_path": saved_path, "history": hist}
         return {"content": [
             {"type": "text", "text": json.dumps(summary, indent=2)},
@@ -361,12 +374,12 @@ def _call_tool(name, args, base_url):
         ]}
 
     if name == "visus_postprocess_image":
-        b64_in, _ = _load_input_image(base_url, args)
+        b64_in, _ = _load_input_image(base_url, args, api_key=api_key)
         payload = {"b64_json": b64_in}
         for k in ("format", "quality", "upscale", "width", "height", "remove_bg", "sharpen", "strip_metadata"):
             if args.get(k) is not None:
                 payload[k] = args[k]
-        res = _http_json(base_url, "POST", "/api/postprocess", payload, timeout=120)
+        res = _http_json(base_url, "POST", "/api/postprocess", payload, timeout=120, api_key=api_key)
         b64 = res["b64_json"]
         saved_path = None
         if args.get("save_to_path"):
@@ -383,32 +396,32 @@ def _call_tool(name, args, base_url):
         ]}
 
     if name == "visus_list_history":
-        data = _http_json(base_url, "GET", "/api/history", timeout=15)
+        data = _http_json(base_url, "GET", "/api/history", timeout=15, api_key=api_key)
         limit = int(args.get("limit") or 20)
         items = (data.get("items") or [])[:limit]
         return {"content": [{"type": "text", "text": json.dumps({"items": items}, indent=2)}]}
 
     if name == "visus_delete_history":
         if args.get("clear_all"):
-            res = _http_json(base_url, "DELETE", "/api/history", timeout=15)
+            res = _http_json(base_url, "DELETE", "/api/history", timeout=15, api_key=api_key)
         elif args.get("run_id"):
-            res = _http_json(base_url, "DELETE", f"/api/history/{args['run_id']}", timeout=15)
+            res = _http_json(base_url, "DELETE", f"/api/history/{args['run_id']}", timeout=15, api_key=api_key)
         else:
             raise ValueError("Provide run_id or clear_all=true")
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]}
 
     if name == "visus_prune_history":
         payload = {k: args[k] for k in ("max_runs", "max_age_days", "max_mb") if args.get(k) is not None}
-        res = _http_json(base_url, "POST", "/api/history/prune", payload, timeout=30)
+        res = _http_json(base_url, "POST", "/api/history/prune", payload, timeout=30, api_key=api_key)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]}
 
     if name == "visus_export_pack":
-        b64_in, _ = _load_input_image(base_url, args)
+        b64_in, _ = _load_input_image(base_url, args, api_key=api_key)
         payload = {"b64_json": b64_in}
         for k in ("presets", "remove_bg", "strip_metadata"):
             if args.get(k) is not None:
                 payload[k] = args[k]
-        res = _http_json(base_url, "POST", "/api/export-pack", payload, timeout=120)
+        res = _http_json(base_url, "POST", "/api/export-pack", payload, timeout=120, api_key=api_key)
         variants = res.get("variants") or []
         saved_files = []
         if args.get("save_dir"):
@@ -429,7 +442,7 @@ def _call_tool(name, args, base_url):
     raise ValueError(f"Unknown tool: {name}")
 
 
-def handle_mcp_rpc(msg, base_url=DEFAULT_VISUS_URL):
+def handle_mcp_rpc(msg, base_url=DEFAULT_VISUS_URL, api_key=None):
     """Handle one JSON-RPC 2.0 MCP message; returns response dict or None for notifications."""
     if not isinstance(msg, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
@@ -451,7 +464,7 @@ def handle_mcp_rpc(msg, base_url=DEFAULT_VISUS_URL):
         elif method == "tools/call":
             params = msg.get("params") or {}
             try:
-                result = _call_tool(params.get("name"), params.get("arguments"), base_url)
+                result = _call_tool(params.get("name"), params.get("arguments"), base_url, api_key=api_key)
             except Exception as e:
                 result = {"content": [{"type": "text", "text": str(e)}], "isError": True}
         else:
