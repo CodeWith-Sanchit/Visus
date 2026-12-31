@@ -25,7 +25,7 @@ python3 installer/build_sd_cpp.py
 # 2. Download the default model (sd-cpp-local, ~6.6 GiB)
 python3 installer/download_models.py --model sd-cpp-local
 
-# 3. Start the proxy (listens on 127.0.0.1:3921)
+# 3. Start the proxy (listens on 0.0.0.0:3921 for LAN access)
 ./start.sh
 
 # 4. Generate an image
@@ -58,7 +58,7 @@ Client / Studio UI / MCP ──► sd-proxy.py (:3921) ──► sd-server (127.
                                 (Python stdlib)         stable-diffusion.cpp
 ```
 
-- **`sd-proxy.py`** listens on `127.0.0.1:3921` by default. On the first
+- **`sd-proxy.py`** listens on `0.0.0.0:3921` by default (LAN-accessible). On the first
   generation request it spawns `sd-server` on `127.0.0.1:3922`; it stops
   `sd-server` after `SD_IDLE_TIMEOUT` seconds (default `60`) without a request.
   Idle footprint: proxy only, ~15 MB. While generating: ~6 GB.
@@ -78,7 +78,7 @@ Client / Studio UI / MCP ──► sd-proxy.py (:3921) ──► sd-server (127.
 
 | Env var | Default | Description |
 | --- | --- | --- |
-| `SD_HOST` | `127.0.0.1` | Bind address. **Breaking change:** previously defaulted to `0.0.0.0`. Set `SD_HOST=0.0.0.0` if LAN clients need access. |
+| `SD_HOST` | `0.0.0.0` | Bind address. Defaults to `0.0.0.0` for LAN access; set `SD_HOST=127.0.0.1` to restrict to localhost. |
 | `SD_PORT` | `3921` | Proxy listen port. |
 | `SD_CHILD_PORT` | `3922` | Internal `sd-server` port on `127.0.0.1`. |
 | `SD_API_KEY` | *(unset)* | Optional Bearer token required on `/api/*`, `/v1/*`, `/sdapi/*`, and `/mcp` (`Authorization: Bearer <key>`, constant-time compare). The proxy logs a warning if listening beyond localhost without a key. |
