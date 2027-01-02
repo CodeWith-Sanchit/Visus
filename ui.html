@@ -488,8 +488,38 @@
   .model-files { margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
   .model-file-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 4px 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border);
+    padding: 5px 8px; border-radius: 5px; background: var(--surface); border: 1px solid var(--border);
+    flex-wrap: wrap;
   }
+  .model-file-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+  .model-file-role {
+    font-size: 11px; font-weight: 600; color: var(--muted); min-width: 82px; flex-shrink: 0;
+  }
+  .model-file-select {
+    flex: 1; min-width: 180px; max-width: 100%;
+    font-size: 12px; padding: 3px 6px; border-radius: 4px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .model-file-select.missing { border-color: var(--err); color: var(--err); }
+  .model-file-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .profile-form {
+    border: 1px solid var(--border); border-radius: 7px; padding: 12px;
+    background: var(--bg); margin-bottom: 12px;
+  }
+  .profile-form-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;
+  }
+  @media (max-width: 600px) { .profile-form-grid { grid-template-columns: 1fr; } }
+  .profile-form-full { grid-column: 1 / -1; }
+  .profile-form label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+  .profile-form input[type="text"],
+  .profile-form input[type="number"],
+  .profile-form select {
+    width: 100%; box-sizing: border-box; font-size: 12px; padding: 5px 7px;
+    border-radius: 4px; border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  }
+  .profile-form-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
   .code-box {
     background: var(--code-bg); color: var(--code-ink); border-radius: 6px;
     padding: 9px 11px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1318,8 +1348,87 @@ function renderStatus(s) {
     if (lbl) lbl.title = bgOk ? "" : "Background removal requires macOS Apple Vision helper";
   });
 
+function syncCustomModelBlocks(profiles) {
+  const list = $("modelList");
+  const presetSel = $("presetModel");
+  if (!list || !profiles) return;
+  const liveIds = new Set(Object.keys(profiles));
+
+  // Remove stale custom blocks/options that were deleted.
+  list.querySelectorAll('[data-custom-model="1"]').forEach((el) => {
+    if (!liveIds.has(el.dataset.modelBlock)) el.remove();
+  });
+  if (presetSel) {
+    presetSel.querySelectorAll('option[data-custom-model="1"]').forEach((el) => {
+      if (!liveIds.has(el.value)) el.remove();
+    });
+  }
+
+  for (const [name, p] of Object.entries(profiles)) {
+    if (!p.custom) continue;
+    let block = list.querySelector(`[data-model-block="${name}"]`);
+    if (!block) {
+      block = document.createElement("div");
+      block.className = "model-block";
+      block.dataset.modelBlock = name;
+      block.dataset.customModel = "1";
+      const row = document.createElement("label");
+      row.className = "model-row";
+      const left = document.createElement("span");
+      left.className = "model-row-left";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.name = "model";
+      cb.value = name;
+      const nm = document.createElement("span");
+      nm.className = "model-name";
+      nm.textContent = p.label || name;
+      const note = document.createElement("span");
+      note.className = "model-note";
+      const stepsSpan = document.createElement("span");
+      stepsSpan.dataset.steps = name;
+      stepsSpan.textContent = p.steps;
+      note.append(stepsSpan, ` steps${p.note ? " · " + p.note : " · custom"}`);
+      left.append(cb, nm, note);
+
+      const right = document.createElement("span");
+      right.className = "model-row-left";
+      const avail = document.createElement("span");
+      avail.className = "tag";
+      avail.dataset.avail = name;
+      avail.textContent = "…";
+      const badge = document.createElement("span");
+      badge.className = "tag";
+      badge.textContent = p.license || "Custom";
+      right.append(avail, badge);
+      row.append(left, right);
+
+      const details = document.createElement("details");
+      details.className = "model-settings";
+      details.dataset.model = name;
+      const summary = document.createElement("summary");
+      summary.textContent = "Settings";
+      details.appendChild(summary);
+      block.append(row, details);
+      list.appendChild(block);
+    } else {
+      const nm = block.querySelector(".model-name");
+      if (nm) nm.textContent = p.label || name;
+    }
+
+    if (presetSel && !presetSel.querySelector(`option[value="${name}"]`)) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = p.label || name;
+      opt.dataset.customModel = "1";
+      presetSel.appendChild(opt);
+    }
+  }
+}
+
   if (s.profiles) {
     updateModelsHeader(s.profiles);
+    syncCustomModelBlocks(s.profiles);
     for (const [name, p] of Object.entries(s.profiles)) {
       stepsMap[name] = p.steps;
       if (p.label) modelLabels[name] = p.label;
@@ -1385,20 +1494,255 @@ els.unloadBtn.addEventListener("click", async () => {
 });
 
 // Manage Models Modal
-function openModelsModal() {
+let editingCustomProfile = null; // null = hidden, {} = new, {id,...} = edit
+
+async function setModelFileOverride(profileId, role, filename, msgEl) {
+  if (msgEl) { msgEl.textContent = "Saving…"; msgEl.style.color = "var(--muted)"; }
+  try {
+    const res = await fetch("/api/models/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile: profileId, role, filename }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error((data && data.error && data.error.message) || `HTTP ${res.status}`);
+    }
+    latestStatus = data;
+    renderStatus(data);
+    renderModelsModalBody(
+      data.reload_pending
+        ? "Saved. Active engine is busy; new file applies on next start."
+        : (data.reloaded ? "Saved and stopped idle engine; new file applies on next request." : "Saved variant to models.json.")
+    );
+  } catch (e) {
+    if (msgEl) { msgEl.textContent = `Save failed: ${e.message}`; msgEl.style.color = "var(--err)"; }
+  }
+}
+
+async function saveCustomProfileFromForm(payload, msgEl) {
+  if (msgEl) { msgEl.textContent = "Saving profile…"; msgEl.style.color = "var(--muted)"; }
+  try {
+    const res = await fetch("/api/models/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error((data && data.error && data.error.message) || `HTTP ${res.status}`);
+    }
+    editingCustomProfile = null;
+    latestStatus = data;
+    renderStatus(data);
+    renderModelsModalBody(`Saved profile "${payload.label || data.profile_id}".`);
+  } catch (e) {
+    if (msgEl) { msgEl.textContent = `Error: ${e.message}`; msgEl.style.color = "var(--err)"; }
+  }
+}
+
+async function deleteCustomProfileById(profileId, msgEl) {
+  if (!confirm(`Delete custom profile "${profileId}"? Model files on disk will NOT be deleted.`)) return;
+  try {
+    const res = await fetch(`/api/models/profiles/${encodeURIComponent(profileId)}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error((data && data.error && data.error.message) || `HTTP ${res.status}`);
+    }
+    latestStatus = data;
+    renderStatus(data);
+    renderModelsModalBody(`Deleted custom profile "${profileId}".`);
+  } catch (e) {
+    if (msgEl) { msgEl.textContent = `Delete failed: ${e.message}`; msgEl.style.color = "var(--err)"; }
+  }
+}
+
+function buildCustomProfileForm(availableFiles, draft, feedbackEl) {
+  const isEdit = Boolean(draft && draft.id);
+  const form = document.createElement("div");
+  form.className = "profile-form";
+  const heading = document.createElement("div");
+  heading.innerHTML = `<strong>${isEdit ? "Edit Custom Profile" : "Add Custom Model Profile"}</strong> <span class="model-note">Pick any downloaded files from models/</span>`;
+  form.appendChild(heading);
+
+  const grid = document.createElement("div");
+  grid.className = "profile-form-grid";
+
+  const mkField = (labelText, inputEl, full = false) => {
+    const wrap = document.createElement("div");
+    if (full) wrap.className = "profile-form-full";
+    const lbl = document.createElement("label");
+    lbl.textContent = labelText;
+    wrap.append(lbl, inputEl);
+    return wrap;
+  };
+
+  const labelIn = document.createElement("input");
+  labelIn.type = "text";
+  labelIn.placeholder = "e.g. FLUX.3 Klein (Uncensored)";
+  labelIn.value = (draft && draft.label) || "";
+
+  const idIn = document.createElement("input");
+  idIn.type = "text";
+  idIn.placeholder = "auto-slug (e.g. flux3-uncensored)";
+  idIn.value = (draft && draft.id) || "";
+  if (isEdit) idIn.disabled = true;
+
+  const mkSelect = (role, selectedName) => {
+    const sel = document.createElement("select");
+    const items = Array.isArray(availableFiles[role]) ? availableFiles[role] : [];
+    if (!items.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = `(no files in models/${role === "diffusion" ? "diffusion_models" : role === "text_encoder" ? "text_encoders" : "vae"}/)`;
+      sel.appendChild(opt);
+    } else {
+      for (const item of items) {
+        const opt = document.createElement("option");
+        opt.value = item.name;
+        opt.textContent = item.size_mb != null ? `${item.name} (${item.size_mb} MB)` : item.name;
+        sel.appendChild(opt);
+      }
+    }
+    if (selectedName) sel.value = selectedName;
+    return sel;
+  };
+
+  const diffSel = mkSelect("diffusion", draft && draft.diffusion);
+  const teSel = mkSelect("text_encoder", draft && draft.text_encoder);
+  const vaeSel = mkSelect("vae", draft && draft.vae);
+
+  const stepsIn = document.createElement("input");
+  stepsIn.type = "number";
+  stepsIn.min = "1";
+  stepsIn.max = "200";
+  stepsIn.value = String((draft && draft.steps) || 8);
+
+  const cfgIn = document.createElement("input");
+  cfgIn.type = "number";
+  cfgIn.step = "0.1";
+  cfgIn.min = "0";
+  cfgIn.max = "30";
+  cfgIn.value = String(draft && draft.cfg_scale != null ? draft.cfg_scale : 1.0);
+
+  const samplerIn = document.createElement("input");
+  samplerIn.type = "text";
+  samplerIn.placeholder = "optional (e.g. euler)";
+  samplerIn.value = (draft && draft.sampling_method) || "";
+
+  const noteIn = document.createElement("input");
+  noteIn.type = "text";
+  noteIn.placeholder = "optional description";
+  noteIn.value = (draft && draft.note) || "";
+
+  const editLabel = document.createElement("label");
+  editLabel.style.display = "flex";
+  editLabel.style.alignItems = "center";
+  editLabel.style.gap = "6px";
+  editLabel.style.marginTop = "4px";
+  const editCb = document.createElement("input");
+  editCb.type = "checkbox";
+  editCb.checked = Boolean(draft && draft.supports_edit);
+  editLabel.append(editCb, "Supports reference-edit (/v1/images/edits)");
+
+  grid.append(
+    mkField("Display Name", labelIn),
+    mkField("Profile ID", idIn),
+    mkField("Diffusion Model (models/diffusion_models/)", diffSel, true),
+    mkField("Text Encoder (models/text_encoders/)", teSel, true),
+    mkField("VAE (models/vae/)", vaeSel, true),
+    mkField("Default Steps", stepsIn),
+    mkField("CFG Scale", cfgIn),
+    mkField("Sampling Method", samplerIn),
+    mkField("Note", noteIn),
+  );
+  const editWrap = document.createElement("div");
+  editWrap.className = "profile-form-full";
+  editWrap.appendChild(editLabel);
+  grid.appendChild(editWrap);
+  form.appendChild(grid);
+
+  const actions = document.createElement("div");
+  actions.className = "profile-form-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "btn-primary btn-sm";
+  saveBtn.textContent = isEdit ? "Save Changes" : "Create Profile";
+  saveBtn.addEventListener("click", () => {
+    saveCustomProfileFromForm({
+      id: idIn.value.trim(),
+      label: labelIn.value.trim(),
+      diffusion: diffSel.value,
+      text_encoder: teSel.value,
+      vae: vaeSel.value,
+      steps: parseInt(stepsIn.value || "8", 10),
+      cfg_scale: parseFloat(cfgIn.value || "1.0"),
+      sampling_method: samplerIn.value.trim(),
+      note: noteIn.value.trim(),
+      supports_edit: editCb.checked,
+    }, feedbackEl);
+  });
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn-ghost btn-sm";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.addEventListener("click", () => {
+    editingCustomProfile = null;
+    renderModelsModalBody("");
+  });
+  actions.append(saveBtn, cancelBtn);
+  form.appendChild(actions);
+  return form;
+}
+
+function renderModelsModalBody(flashMessage) {
   const body = $("modelsModalBody");
   const profiles = (latestStatus && latestStatus.profiles) || {};
+  const availableFiles = (latestStatus && latestStatus.available_files) || {};
   body.replaceChildren();
   const entries = Object.entries(profiles);
   const totalGb = entries.reduce((acc, [, p]) => acc + (p.total_mb || 0), 0) / 1024;
   const availCount = entries.filter(([, p]) => p.available !== false).length;
   const titleEl = $("modelsModalTitle");
-  if (titleEl) titleEl.textContent = `Manage Models (${totalGb.toFixed(1)} GB downloaded)`;
+  if (titleEl) titleEl.textContent = `Manage Models (${totalGb.toFixed(1)} GB referenced)`;
+
+  const topBar = document.createElement("div");
+  topBar.style.display = "flex";
+  topBar.style.alignItems = "center";
+  topBar.style.justifyContent = "space-between";
+  topBar.style.gap = "8px";
+  topBar.style.flexWrap = "wrap";
+  topBar.style.marginBottom = "8px";
+
   const summary = document.createElement("p");
   summary.className = "model-note";
-  summary.style.marginTop = "0";
-  summary.textContent = `${availCount} of ${entries.length} profiles ready on disk · stored in models/`;
-  body.appendChild(summary);
+  summary.style.margin = "0";
+  summary.textContent = `${availCount} of ${entries.length} profiles ready on disk · drop weights in models/{diffusion_models,text_encoders,vae}/`;
+
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "btn-primary btn-sm";
+  addBtn.textContent = "+ Add Model Profile";
+  addBtn.addEventListener("click", () => {
+    editingCustomProfile = {};
+    renderModelsModalBody("");
+  });
+  topBar.append(summary, addBtn);
+  body.appendChild(topBar);
+
+  const feedback = document.createElement("div");
+  feedback.className = "model-note";
+  feedback.style.marginBottom = "8px";
+  feedback.style.minHeight = "16px";
+  if (flashMessage) {
+    feedback.textContent = flashMessage;
+    feedback.style.color = "var(--accent)";
+  }
+  body.appendChild(feedback);
+
+  if (editingCustomProfile !== null) {
+    body.appendChild(buildCustomProfileForm(availableFiles, editingCustomProfile, feedback));
+  }
 
   for (const [id, p] of entries) {
     const card = document.createElement("div");
@@ -1410,16 +1754,36 @@ function openModelsModal() {
     const badges = document.createElement("div");
     badges.style.display = "flex";
     badges.style.gap = "5px";
+    badges.style.alignItems = "center";
+    badges.style.flexWrap = "wrap";
     const avail = document.createElement("span");
     avail.className = "tag " + (p.available !== false ? "ok" : "miss");
     avail.textContent = p.available !== false ? "✓ Ready" : "✗ Missing files";
     const lic = document.createElement("span");
     lic.className = "tag " + (p.license && p.license.includes("Kommunity") ? "warn" : "");
     lic.textContent = p.license || "—";
-    const edit = document.createElement("span");
-    edit.className = "tag";
-    edit.textContent = p.supports_edit ? "txt2img · img2img · edit" : "txt2img · img2img";
-    badges.append(avail, lic, edit);
+    const editCap = document.createElement("span");
+    editCap.className = "tag";
+    editCap.textContent = p.supports_edit ? "txt2img · img2img · edit" : "txt2img · img2img";
+    badges.append(avail, lic, editCap);
+
+    if (p.custom) {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn-ghost btn-sm";
+      editBtn.textContent = "Edit";
+      editBtn.addEventListener("click", () => {
+        editingCustomProfile = { id, ...(p.spec || {}) };
+        renderModelsModalBody("");
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn-ghost btn-sm";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => deleteCustomProfileById(id, feedback));
+      badges.append(editBtn, delBtn);
+    }
+
     head.append(title, badges);
     card.appendChild(head);
 
@@ -1437,13 +1801,69 @@ function openModelsModal() {
       for (const f of p.files) {
         const row = document.createElement("div");
         row.className = "model-file-row";
-        const l = document.createElement("span");
-        l.textContent = `${f.exists ? "✓" : "✗"} [${f.role}] ${f.path}`;
-        l.style.color = f.exists ? "var(--ink)" : "var(--err)";
-        const r = document.createElement("span");
-        r.className = "model-note";
-        r.textContent = f.exists && f.size_mb != null ? `${f.size_mb} MB` : "not found";
-        row.append(l, r);
+
+        const left = document.createElement("div");
+        left.className = "model-file-left";
+        const roleEl = document.createElement("span");
+        roleEl.className = "model-file-role";
+        roleEl.textContent = `${f.exists ? "✓" : "✗"} ${f.role}`;
+        roleEl.style.color = f.exists ? "var(--ink)" : "var(--err)";
+        left.appendChild(roleEl);
+
+        const compatList = Array.isArray(f.compatible_files) ? f.compatible_files : [];
+        const defName = f.default_name || f.name;
+        const hasVariantChoice = !p.custom && (
+          compatList.some((x) => x.name !== defName) || f.overridden
+        );
+
+        if (hasVariantChoice) {
+          const select = document.createElement("select");
+          select.className = "model-file-select" + (f.exists ? "" : " missing");
+          select.setAttribute("aria-label", `${id} ${f.role} variant`);
+          const seen = new Set();
+          const defOnDisk = compatList.some((x) => x.name === defName);
+          const defOpt = document.createElement("option");
+          defOpt.value = "";
+          defOpt.textContent = defOnDisk ? `${defName} (default)` : `${defName} (default · missing)`;
+          select.appendChild(defOpt);
+          seen.add(defName);
+          for (const item of compatList) {
+            if (seen.has(item.name)) continue;
+            seen.add(item.name);
+            const opt = document.createElement("option");
+            opt.value = item.name;
+            opt.textContent = item.size_mb != null ? `${item.name} (${item.size_mb} MB)` : item.name;
+            select.appendChild(opt);
+          }
+          select.value = f.overridden ? f.name : "";
+          select.addEventListener("change", () => {
+            setModelFileOverride(id, f.role, select.value, feedback);
+          });
+          left.appendChild(select);
+        } else {
+          const pathSpan = document.createElement("span");
+          pathSpan.textContent = f.path;
+          pathSpan.style.color = f.exists ? "var(--ink)" : "var(--err)";
+          pathSpan.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+          pathSpan.style.fontSize = "11.5px";
+          pathSpan.style.wordBreak = "break-all";
+          left.appendChild(pathSpan);
+        }
+
+        const right = document.createElement("div");
+        right.className = "model-file-right";
+        if (f.overridden) {
+          const tag = document.createElement("span");
+          tag.className = "tag";
+          tag.textContent = "variant";
+          right.appendChild(tag);
+        }
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "model-note";
+        sizeEl.textContent = f.exists && f.size_mb != null ? `${f.size_mb} MB` : "not found";
+        right.appendChild(sizeEl);
+
+        row.append(left, right);
         filesWrap.appendChild(row);
       }
       card.appendChild(filesWrap);
@@ -1469,6 +1889,11 @@ function openModelsModal() {
     }
     body.appendChild(card);
   }
+}
+
+function openModelsModal() {
+  editingCustomProfile = null;
+  renderModelsModalBody("");
   $("modelsModal").showModal();
 }
 $("modelsBtn").addEventListener("click", openModelsModal);
@@ -1480,6 +1905,10 @@ $("apiDocsBtn").addEventListener("click", () => {
   const base = window.location.origin;
   const routes = [
     ["GET", "/api/status", "Proxy state, active sd-server profile, RSS, model file availability."],
+    ["GET", "/api/models/files", "Discovered model files per subfolder and active models.json overrides."],
+    ["POST", "/api/models/config", "Select a compatible variant (e.g. uncensored encoder) on a built-in profile."],
+    ["POST", "/api/models/profiles", "Create or update a custom model profile with any downloaded weights."],
+    ["DELETE", "/api/models/profiles/{id}", "Delete a custom model profile."],
     ["POST", "/api/unload", "Stop sd-server immediately to free RAM/VRAM (optional {\"force\":true})."],
     ["POST", "/v1/images/generations", "OpenAI-compatible text-to-image generation."],
     ["POST", "/v1/images/edits", "Multipart reference-edit generation (FLUX.2 & FLUX.3)."],
@@ -2425,7 +2854,8 @@ async function generateRun(selected, prompt, size, variations = 1) {
       let finalSeed = overrides.seed != null ? String(overrides.seed) : "—";
 
       if (refFile && refMode === "edit") {
-        if (model === "sd-zimage") throw new Error("Z-Image Turbo does not support reference-edit mode (use img2img instead)");
+        const profMeta = latestStatus && latestStatus.profiles && latestStatus.profiles[model];
+        if (profMeta && profMeta.supports_edit === false) throw new Error(`${modelLabels[model] || model} does not support reference-edit mode (use img2img instead)`);
         const fd = new FormData();
         fd.append("image[]", refFile, refFile.name || "input.png");
         fd.append("model", model);

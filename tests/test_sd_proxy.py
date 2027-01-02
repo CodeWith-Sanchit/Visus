@@ -1145,6 +1145,173 @@ def test_presets_crud_and_profile_availability():
             m.PRESETS_FILE = orig_presets
 
 
+def test_model_scan_and_config_overrides():
+    _reset()
+    orig_base = m.BASE_DIR
+    orig_cfg = m.MODELS_CONFIG_FILE
+    with tempfile.TemporaryDirectory() as tmp:
+        models_dir = os.path.join(tmp, "models")
+        te_dir = os.path.join(models_dir, "text_encoders")
+        diff_dir = os.path.join(models_dir, "diffusion_models")
+        vae_dir = os.path.join(models_dir, "vae")
+        os.makedirs(te_dir)
+        os.makedirs(diff_dir)
+        os.makedirs(vae_dir)
+        # Seed files including a dotfile that should be ignored
+        open(os.path.join(te_dir, ".DS_Store"), "wb").write(b"x")
+        open(os.path.join(te_dir, "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"), "wb").write(b"0" * 16)
+        open(os.path.join(diff_dir, "flux3-image-klein-Q8_0.gguf"), "wb").write(b"0" * 16)
+        open(os.path.join(vae_dir, "ae.safetensors"), "wb").write(b"0" * 16)
+
+        m.BASE_DIR = tmp
+        m.MODELS_CONFIG_FILE = os.path.join(tmp, "models.json")
+        try:
+            scanned = m.scan_available_models()
+            assert [x["name"] for x in scanned["text_encoder"]] == [
+                "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"
+            ]
+            assert [x["name"] for x in scanned["diffusion"]] == ["flux3-image-klein-Q8_0.gguf"]
+            assert [x["name"] for x in scanned["vae"]] == ["ae.safetensors"]
+
+            # Reject path traversal
+            body_bad = json.dumps({
+                "profile": "sd-flux3",
+                "role": "text_encoder",
+                "filename": "../secret.gguf",
+            }).encode()
+            h_bad = _handler("/api/models/config")
+            h_bad.command = "POST"
+            h_bad.headers = {"Content-Length": str(len(body_bad))}
+            h_bad.rfile = io.BytesIO(body_bad)
+            h_bad.do_POST()
+            assert h_bad.wfile.getvalue().startswith(b"HTTP/1.1 400")
+
+            # Compatible variant accepted on sd-flux3
+            body_ok = json.dumps({
+                "profile": "sd-flux3",
+                "role": "text_encoder",
+                "filename": "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf",
+            }).encode()
+            h_ok = _handler("/api/models/config")
+            h_ok.command = "POST"
+            h_ok.headers = {"Content-Length": str(len(body_ok))}
+            h_ok.rfile = io.BytesIO(body_ok)
+            h_ok.do_POST()
+            raw_ok = h_ok.wfile.getvalue()
+            assert raw_ok.startswith(b"HTTP/1.1 200")
+            status = json.loads(raw_ok.split(b"\r\n\r\n", 1)[1])
+            flux3_te = next(f for f in status["profiles"]["sd-flux3"]["files"] if f["role"] == "text_encoder")
+            assert flux3_te["name"] == "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"
+            assert flux3_te["overridden"] is True
+            assert flux3_te["exists"] is True
+
+            # Incompatible variant rejected on built-in profile (Qwen3-VL is NOT valid for sd-zimage)
+            body_incompat = json.dumps({
+                "profile": "sd-zimage",
+                "role": "text_encoder",
+                "filename": "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf",
+            }).encode()
+            h_incompat = _handler("/api/models/config")
+            h_incompat.command = "POST"
+            h_incompat.headers = {"Content-Length": str(len(body_incompat))}
+            h_incompat.rfile = io.BytesIO(body_incompat)
+            h_incompat.do_POST()
+            assert h_incompat.wfile.getvalue().startswith(b"HTTP/1.1 400")
+
+            # compatible_files filters out mismatched architecture
+            zimage_te = next(f for f in status["profiles"]["sd-zimage"]["files"] if f["role"] == "text_encoder")
+            assert all("VL" not in x["name"] for x in zimage_te["compatible_files"])
+
+            # Create a custom profile combining any downloaded files
+            open(os.path.join(diff_dir, "my-custom-model-Q4_K_M.gguf"), "wb").write(b"0" * 16)
+            body_cp = json.dumps({
+                "id": "my-custom-model",
+                "label": "My Custom Model",
+                "diffusion": "my-custom-model-Q4_K_M.gguf",
+                "text_encoder": "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf",
+                "vae": "ae.safetensors",
+                "steps": 12,
+                "cfg_scale": 2.5,
+                "sampling_method": "euler",
+                "supports_edit": True,
+                "note": "User downloaded model",
+            }).encode()
+            h_cp = _handler("/api/models/profiles")
+            h_cp.command = "POST"
+            h_cp.headers = {"Content-Length": str(len(body_cp))}
+            h_cp.rfile = io.BytesIO(body_cp)
+            h_cp.do_POST()
+            raw_cp = h_cp.wfile.getvalue()
+            assert raw_cp.startswith(b"HTTP/1.1 201")
+            cp_status = json.loads(raw_cp.split(b"\r\n\r\n", 1)[1])
+            assert "my-custom-model" in cp_status["profiles"]
+            assert cp_status["profiles"]["my-custom-model"]["custom"] is True
+            assert cp_status["profiles"]["my-custom-model"]["available"] is True
+            assert m.profile_for("my-custom-model") == "my-custom-model"
+            assert any(x["id"] == "my-custom-model" for x in m.models_payload()["data"])
+            cp_cmd = m.effective_cmd_for("my-custom-model")
+            assert cp_cmd[cp_cmd.index("--steps") + 1] == "12"
+            assert cp_cmd[cp_cmd.index("--cfg-scale") + 1] == "2.5"
+            assert cp_cmd[cp_cmd.index("--sampling-method") + 1] == "euler"
+
+            # Refuse to overwrite or delete built-in profile
+            body_bi = json.dumps({
+                "id": "sd-flux3",
+                "diffusion": "my-custom-model-Q4_K_M.gguf",
+                "text_encoder": "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf",
+                "vae": "ae.safetensors",
+            }).encode()
+            h_bi = _handler("/api/models/profiles")
+            h_bi.command = "POST"
+            h_bi.headers = {"Content-Length": str(len(body_bi))}
+            h_bi.rfile = io.BytesIO(body_bi)
+            h_bi.do_POST()
+            assert h_bi.wfile.getvalue().startswith(b"HTTP/1.1 400")
+
+            h_del_bi = _handler("/api/models/profiles/sd-flux3")
+            h_del_bi.command = "DELETE"
+            h_del_bi.do_DELETE()
+            assert h_del_bi.wfile.getvalue().startswith(b"HTTP/1.1 400")
+
+            # Delete custom profile
+            h_del_cp = _handler("/api/models/profiles/my-custom-model")
+            h_del_cp.command = "DELETE"
+            h_del_cp.do_DELETE()
+            assert h_del_cp.wfile.getvalue().startswith(b"HTTP/1.1 200")
+            assert "my-custom-model" not in m.load_custom_profiles()
+
+            # effective_cmd_for reflects the override
+            cmd = m.effective_cmd_for("sd-flux3")
+            llm_path = cmd[cmd.index("--llm") + 1]
+            assert llm_path.endswith("Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf")
+
+            # GET /api/models/files returns scanned files and overrides
+            h_list = _handler("/api/models/files")
+            h_list.do_GET()
+            raw_list = h_list.wfile.getvalue()
+            assert raw_list.startswith(b"HTTP/1.1 200")
+            listed = json.loads(raw_list.split(b"\r\n\r\n", 1)[1])
+            assert listed["overrides"]["sd-flux3"]["text_encoder"] == "Qwen3-VL-4B-Instruct-Uncensored-AD-Q4_K.gguf"
+            assert len(listed["available_files"]["text_encoder"]) == 1
+
+            # Clear override with empty filename
+            body_clear = json.dumps({
+                "profile": "sd-flux3",
+                "role": "text_encoder",
+                "filename": "",
+            }).encode()
+            h_clear = _handler("/api/models/config")
+            h_clear.command = "POST"
+            h_clear.headers = {"Content-Length": str(len(body_clear))}
+            h_clear.rfile = io.BytesIO(body_clear)
+            h_clear.do_POST()
+            assert h_clear.wfile.getvalue().startswith(b"HTTP/1.1 200")
+            assert m.load_model_overrides() == {}
+        finally:
+            m.BASE_DIR = orig_base
+            m.MODELS_CONFIG_FILE = orig_cfg
+
+
 if __name__ == "__main__":
     for test in (
         test_stop_child_kills_and_rewaits,
@@ -1179,6 +1346,7 @@ if __name__ == "__main__":
         test_network_security_host_auth_origin_and_body_limit,
         test_missing_model_files_error_names_download_command,
         test_presets_crud_and_profile_availability,
+        test_model_scan_and_config_overrides,
     ):
         test()
         print(f"PASS {test.__name__}")

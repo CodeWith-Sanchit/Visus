@@ -71,6 +71,7 @@ FFMPEG_BIN = shutil.which("ffmpeg")
 SIPS_BIN = shutil.which("sips") if sys.platform == "darwin" else None
 HISTORY_DIR = os.environ.get("SD_HISTORY_DIR") or os.path.join(BASE_DIR, "generated")
 PRESETS_FILE = os.environ.get("SD_PRESETS_FILE") or os.path.join(BASE_DIR, "presets.json")
+MODELS_CONFIG_FILE = os.environ.get("SD_MODELS_CONFIG_FILE") or os.path.join(BASE_DIR, "models.json")
 HISTORY_MAX_RUNS = int(os.environ.get("SD_HISTORY_MAX_RUNS", "0"))
 HISTORY_MAX_MB = int(os.environ.get("SD_HISTORY_MAX_MB", "0"))
 PROXY_HOST = os.environ.get("SD_HOST", "0.0.0.0").strip() or "0.0.0.0"
@@ -177,6 +178,8 @@ def profile_for(model):
     name = model.rsplit("/", 1)[-1]  # tolerate a "visus/..." prefix
     if name in PROFILES:
         return name
+    if name in load_custom_profiles():
+        return name
     return ALIASES.get(name, DEFAULT_PROFILE)
 
 # RLock + Condition: stop_child() is called both with the lock held (reaper,
@@ -261,8 +264,343 @@ def bg_remove_available():
     return sys.platform == "darwin" and _have(BG_REMOVE_BIN)
 
 
-def _profile_files_info(cmd):
+MODEL_ROLE_DIRS = {
+    "diffusion": "diffusion_models",
+    "text_encoder": "text_encoders",
+    "vae": "vae",
+}
+MODEL_ROLE_FLAGS = {
+    "diffusion": "--diffusion-model",
+    "text_encoder": "--llm",
+    "vae": "--vae",
+}
+MODEL_ROLE_EXTS = {
+    "diffusion": (".gguf", ".safetensors", ".ckpt"),
+    "text_encoder": (".gguf", ".safetensors"),
+    "vae": (".safetensors", ".gguf", ".pt"),
+}
+PROFILE_COMPAT_RULES = {
+    "sd-cpp-local": {
+        "diffusion": re.compile(r"(?i)flux[-_.]?2[-_.]?klein"),
+        "text_encoder": re.compile(r"(?i)qwen3[-_.]?4b(?!.*vl)"),
+        "vae": re.compile(r"(?i)(ae|flux2[-_.]?vae)\.safetensors$"),
+    },
+    "sd-zimage": {
+        "diffusion": re.compile(r"(?i)z[-_.]?image"),
+        "text_encoder": re.compile(r"(?i)qwen3[-_.]?4b(?!.*vl)"),
+        "vae": re.compile(r"(?i)(ae_flux|ae)\.safetensors$"),
+    },
+    "sd-flux3": {
+        "diffusion": re.compile(r"(?i)flux[-_.]?3[-_.]?image[-_.]?klein"),
+        "text_encoder": re.compile(r"(?i)qwen3[-_.]?vl[-_.]?4b"),
+        "vae": re.compile(r"(?i)(ae|flux2[-_.]?vae)\.safetensors$"),
+    },
+}
+_SAFE_PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+
+
+def _load_models_config_raw():
+    """Load models.json into canonical {'overrides': {...}, 'custom_profiles': {...}}."""
+    path = _models_config_path()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return {"overrides": {}, "custom_profiles": {}}
+    if not isinstance(raw, dict):
+        return {"overrides": {}, "custom_profiles": {}}
+    # Tolerate legacy flat {profile: {role: filename}} format.
+    if "overrides" in raw or "custom_profiles" in raw:
+        ov_raw = raw.get("overrides") if isinstance(raw.get("overrides"), dict) else {}
+        cp_raw = raw.get("custom_profiles") if isinstance(raw.get("custom_profiles"), dict) else {}
+    else:
+        ov_raw = raw
+        cp_raw = {}
+    return {"overrides": ov_raw, "custom_profiles": cp_raw}
+
+
+def _write_models_config(overrides, custom_profiles):
+    path = _models_config_path()
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"overrides": overrides, "custom_profiles": custom_profiles}, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _validate_bare_model_file(role, filename, require_exists=True):
+    if role not in MODEL_ROLE_DIRS:
+        raise ValueError(f"unknown role: {role}")
+    name = (filename or "").strip() if isinstance(filename, str) else ""
+    if not name:
+        raise ValueError(f"{role} filename is required")
+    if "/" in name or "\\" in name or ".." in name:
+        raise ValueError("filename must be a bare name inside the model subfolder")
+    if require_exists:
+        full = _model_path(MODEL_ROLE_DIRS[role], name)
+        if not os.path.isfile(full):
+            raise ValueError(f"file not found: models/{MODEL_ROLE_DIRS[role]}/{name}")
+    return name
+
+
+def load_custom_profiles():
+    """Return validated {id: profile_dict} from models.json."""
+    cp_raw = _load_models_config_raw()["custom_profiles"]
+    cleaned = {}
+    for pid, spec in cp_raw.items():
+        if not isinstance(pid, str) or pid in PROFILES or not _SAFE_PROFILE_ID_RE.match(pid):
+            continue
+        if not isinstance(spec, dict):
+            continue
+        try:
+            diffusion = _validate_bare_model_file("diffusion", spec.get("diffusion"), require_exists=False)
+            text_encoder = _validate_bare_model_file("text_encoder", spec.get("text_encoder"), require_exists=False)
+            vae = _validate_bare_model_file("vae", spec.get("vae"), require_exists=False)
+        except ValueError:
+            continue
+        try:
+            steps = max(1, min(200, int(spec.get("steps") or 8)))
+        except (TypeError, ValueError):
+            steps = 8
+        try:
+            cfg_scale = max(0.0, min(30.0, float(spec.get("cfg_scale") if spec.get("cfg_scale") is not None else 1.0)))
+        except (TypeError, ValueError):
+            cfg_scale = 1.0
+        sampler = str(spec.get("sampling_method") or "").strip()
+        if sampler and not re.fullmatch(r"[a-zA-Z0-9_+-]{1,32}", sampler):
+            sampler = ""
+        cleaned[pid] = {
+            "label": str(spec.get("label") or pid).strip()[:80] or pid,
+            "diffusion": diffusion,
+            "text_encoder": text_encoder,
+            "vae": vae,
+            "steps": steps,
+            "cfg_scale": cfg_scale,
+            "sampling_method": sampler,
+            "supports_edit": bool(spec.get("supports_edit", False)),
+            "note": str(spec.get("note") or "").strip()[:160],
+            "license": str(spec.get("license") or "Custom").strip()[:40] or "Custom",
+        }
+    return cleaned
+
+
+def save_custom_profile(payload):
+    """Create or update a user-defined model profile in models.json."""
+    if not isinstance(payload, dict):
+        raise ValueError("profile payload must be an object")
+    pid = str(payload.get("id") or "").strip().lower()
+    if not pid:
+        slug = re.sub(r"[^a-z0-9]+", "-", str(payload.get("label") or "").lower()).strip("-")
+        pid = slug[:48]
+    if not _SAFE_PROFILE_ID_RE.match(pid):
+        raise ValueError("profile id must match [a-z0-9][a-z0-9_-]{0,47}")
+    if pid in PROFILES:
+        raise ValueError(f"cannot overwrite built-in profile: {pid}")
+    diffusion = _validate_bare_model_file("diffusion", payload.get("diffusion"), require_exists=True)
+    text_encoder = _validate_bare_model_file("text_encoder", payload.get("text_encoder"), require_exists=True)
+    vae = _validate_bare_model_file("vae", payload.get("vae"), require_exists=True)
+    try:
+        steps = int(payload.get("steps") or 8)
+    except (TypeError, ValueError):
+        raise ValueError("steps must be an integer")
+    if not (1 <= steps <= 200):
+        raise ValueError("steps must be between 1 and 200")
+    try:
+        cfg_scale = float(payload.get("cfg_scale") if payload.get("cfg_scale") not in (None, "") else 1.0)
+    except (TypeError, ValueError):
+        raise ValueError("cfg_scale must be a number")
+    if not (0.0 <= cfg_scale <= 30.0):
+        raise ValueError("cfg_scale must be between 0 and 30")
+    sampler = str(payload.get("sampling_method") or "").strip()
+    if sampler and not re.fullmatch(r"[a-zA-Z0-9_+-]{1,32}", sampler):
+        raise ValueError("invalid sampling_method")
+    label = str(payload.get("label") or pid).strip()[:80] or pid
+    entry = {
+        "label": label,
+        "diffusion": diffusion,
+        "text_encoder": text_encoder,
+        "vae": vae,
+        "steps": steps,
+        "cfg_scale": cfg_scale,
+        "sampling_method": sampler,
+        "supports_edit": bool(payload.get("supports_edit", False)),
+        "note": str(payload.get("note") or "").strip()[:160],
+        "license": str(payload.get("license") or "Custom").strip()[:40] or "Custom",
+    }
+    overrides = load_model_overrides()
+    custom_profiles = load_custom_profiles()
+    custom_profiles[pid] = entry
+    _write_models_config(overrides, custom_profiles)
+    return pid, entry
+
+
+def delete_custom_profile(pid):
+    if pid in PROFILES:
+        raise ValueError(f"cannot delete built-in profile: {pid}")
+    overrides = load_model_overrides()
+    custom_profiles = load_custom_profiles()
+    if pid not in custom_profiles:
+        return False
+    custom_profiles.pop(pid, None)
+    _write_models_config(overrides, custom_profiles)
+    return True
+
+
+def _custom_profile_cmd(spec):
+    extra = ("--sampling-method", spec["sampling_method"]) if spec.get("sampling_method") else ()
+    cmd = _cmd(
+        _model_path("diffusion_models", spec["diffusion"]),
+        _model_path("text_encoders", spec["text_encoder"]),
+        _model_path("vae", spec["vae"]),
+        steps=spec["steps"],
+        extra=extra,
+    )
+    if "cfg_scale" in spec and "--cfg-scale" in cmd:
+        cmd[cmd.index("--cfg-scale") + 1] = str(spec["cfg_scale"])
+    return cmd
+
+
+def _all_profile_ids(custom_profiles=None):
+    cp = load_custom_profiles() if custom_profiles is None else custom_profiles
+    return list(PROFILES.keys()) + [k for k in cp.keys() if k not in PROFILES]
+
+
+def compatible_files_for(profile, role, scanned=None, default_name=None):
+    """Return files on disk compatible with a profile's role slot.
+
+    Built-in profiles are filtered by PROFILE_COMPAT_RULES so incompatible
+    architectures cannot be accidentally mixed (while still allowing variants
+    like censored vs uncensored encoders or alternate quants). Custom profiles
+    can pick any file in the role's subfolder.
+    """
+    all_scanned = scan_available_models() if scanned is None else scanned
+    items = all_scanned.get(role, [])
+    rule = (PROFILE_COMPAT_RULES.get(profile) or {}).get(role)
+    if rule is None:
+        return list(items)
+    out = []
+    for item in items:
+        if rule.search(item["name"]) or (default_name and item["name"] == default_name):
+            out.append(item)
+    return out
+
+
+def scan_available_models():
+    """Scan models/{diffusion_models,text_encoders,vae} for selectable weights."""
+    found = {}
+    for role, subdir in MODEL_ROLE_DIRS.items():
+        folder = _model_path(subdir)
+        exts = MODEL_ROLE_EXTS[role]
+        items = []
+        if os.path.isdir(folder):
+            try:
+                names = sorted(os.listdir(folder), key=lambda s: s.lower())
+            except OSError:
+                names = []
+            for name in names:
+                if name.startswith(".") or not name.lower().endswith(exts):
+                    continue
+                full = os.path.join(folder, name)
+                if not os.path.isfile(full):
+                    continue
+                try:
+                    size_mb = round(os.path.getsize(full) / (1024 * 1024), 1)
+                    rel = os.path.relpath(full, BASE_DIR)
+                except (OSError, ValueError):
+                    continue
+                items.append({
+                    "name": name,
+                    "path": rel,
+                    "size_mb": size_mb,
+                })
+        found[role] = items
+    return found
+
+
+def _models_config_path():
+    return MODELS_CONFIG_FILE
+
+
+def load_model_overrides():
+    """Return {profile: {role: filename}} from models.json (or empty dict)."""
+    raw = _load_models_config_raw()["overrides"]
+    if not isinstance(raw, dict):
+        return {}
+    cleaned = {}
+    for profile, mapping in raw.items():
+        if profile not in PROFILES or not isinstance(mapping, dict):
+            continue
+        roles = {}
+        for role, filename in mapping.items():
+            if role not in MODEL_ROLE_DIRS or not isinstance(filename, str):
+                continue
+            name = filename.strip()
+            if not name or "/" in name or "\\" in name or ".." in name:
+                continue
+            roles[role] = name
+        if roles:
+            cleaned[profile] = roles
+    return cleaned
+
+
+def _write_model_overrides(data):
+    _write_models_config(data, load_custom_profiles())
+
+
+def save_model_override(profile, role, filename):
+    """Persist or clear a compatible (profile, role) filename override on a built-in profile."""
+    if profile not in PROFILES:
+        raise ValueError(f"overrides only apply to built-in profiles (edit custom profile '{profile}' instead)")
+    if role not in MODEL_ROLE_DIRS:
+        raise ValueError(f"unknown role: {role}")
+    name = (filename or "").strip() if isinstance(filename, str) else ""
+    if name:
+        name = _validate_bare_model_file(role, name, require_exists=True)
+        rule = (PROFILE_COMPAT_RULES.get(profile) or {}).get(role)
+        default_cmd = PROFILES[profile]
+        flag = MODEL_ROLE_FLAGS[role]
+        default_name = os.path.basename(default_cmd[default_cmd.index(flag) + 1]) if flag in default_cmd else ""
+        if rule is not None and not rule.search(name) and name != default_name:
+            raise ValueError(
+                f"'{name}' is not compatible with {profile} ({role}); "
+                f"create a custom profile to use arbitrary files"
+            )
+    data = load_model_overrides()
+    if name:
+        data.setdefault(profile, {})[role] = name
+    else:
+        if profile in data:
+            data[profile].pop(role, None)
+            if not data[profile]:
+                data.pop(profile, None)
+    _write_model_overrides(data)
+    return data
+
+
+def effective_cmd_for(profile, overrides=None, custom_profiles=None):
+    """Return sd-server argv for a built-in or custom profile."""
+    if profile in PROFILES:
+        base_cmd = list(PROFILES[profile])
+        ov = load_model_overrides() if overrides is None else overrides
+        prof_ov = ov.get(profile) or {}
+        for role, flag in MODEL_ROLE_FLAGS.items():
+            name = prof_ov.get(role)
+            if not name or flag not in base_cmd:
+                continue
+            idx = base_cmd.index(flag) + 1
+            if idx < len(base_cmd):
+                base_cmd[idx] = _model_path(MODEL_ROLE_DIRS[role], name)
+        return base_cmd
+    cp = load_custom_profiles() if custom_profiles is None else custom_profiles
+    if profile in cp:
+        return _custom_profile_cmd(cp[profile])
+    raise KeyError(f"unknown profile: {profile}")
+
+
+def _profile_files_info(cmd, default_cmd=None, overrides=None, profile_id=None, scanned=None):
     files = []
+    ov = overrides or {}
     for flag, role in (("--diffusion-model", "diffusion"), ("--llm", "text_encoder"), ("--vae", "vae")):
         if flag not in cmd:
             continue
@@ -270,19 +608,31 @@ def _profile_files_info(cmd):
         if idx >= len(cmd):
             continue
         full = cmd[idx]
+        default_name = os.path.basename(full)
+        if default_cmd and flag in default_cmd:
+            d_idx = default_cmd.index(flag) + 1
+            if d_idx < len(default_cmd):
+                default_name = os.path.basename(default_cmd[d_idx])
         exists = os.path.isfile(full)
         size_mb = round(os.path.getsize(full) / (1024 * 1024), 1) if exists else None
         try:
             rel = os.path.relpath(full, BASE_DIR)
         except ValueError:
             rel = os.path.basename(full)
-        files.append({
+        entry = {
             "role": role,
             "name": os.path.basename(full),
+            "default_name": default_name,
+            "overridden": bool(ov.get(role)),
             "path": rel,
             "exists": exists,
             "size_mb": size_mb,
-        })
+        }
+        if profile_id is not None:
+            entry["compatible_files"] = compatible_files_for(
+                profile_id, role, scanned=scanned, default_name=default_name
+            )
+        files.append(entry)
     return files
 
 
@@ -318,7 +668,8 @@ def save_preset(payload):
         raise ValueError("preset name is required")
     if len(name) > 80:
         name = name[:80]
-    models = [str(m) for m in (payload.get("models") or []) if m in PROFILES]
+    valid_profiles = set(_all_profile_ids())
+    models = [str(m) for m in (payload.get("models") or []) if m in valid_profiles]
     item = {
         "id": str(payload.get("id") or "") if _SAFE_ID_RE.match(str(payload.get("id") or "")) else uuid.uuid4().hex[:12],
         "name": name,
@@ -347,9 +698,14 @@ def delete_preset(preset_id):
 
 
 def status_payload():
+    overrides = load_model_overrides()
+    custom_profiles = load_custom_profiles()
+    scanned = scan_available_models()
     profiles_out = {}
-    for name, cmd in PROFILES.items():
-        files = _profile_files_info(cmd)
+    for name, default_cmd in PROFILES.items():
+        cmd = effective_cmd_for(name, overrides=overrides, custom_profiles=custom_profiles)
+        prof_ov = overrides.get(name, {})
+        files = _profile_files_info(cmd, default_cmd=default_cmd, overrides=prof_ov, profile_id=name, scanned=scanned)
         meta = PROFILE_META.get(name, {})
         total_mb = round(sum(f["size_mb"] for f in files if f["size_mb"] is not None), 1)
         profiles_out[name] = {
@@ -362,7 +718,32 @@ def status_payload():
             "note": meta.get("note", ""),
             "supports_edit": bool(meta.get("supports_edit", True)),
             "repo": meta.get("repo", ""),
+            "builtin": True,
+            "custom": False,
+            "overrides": prof_ov,
             "files": files,
+        }
+    for name, spec in custom_profiles.items():
+        cmd = _custom_profile_cmd(spec)
+        files = _profile_files_info(cmd, default_cmd=cmd, overrides={}, profile_id=name, scanned=scanned)
+        total_mb = round(sum(f["size_mb"] for f in files if f["size_mb"] is not None), 1)
+        profiles_out[name] = {
+            "label": spec["label"],
+            "steps": spec["steps"],
+            "cfg_scale": spec["cfg_scale"],
+            "sampling_method": spec.get("sampling_method", ""),
+            "model": spec["diffusion"],
+            "available": bool(files) and all(f["exists"] for f in files),
+            "total_mb": total_mb,
+            "license": spec.get("license", "Custom"),
+            "note": spec.get("note", ""),
+            "supports_edit": bool(spec.get("supports_edit", False)),
+            "repo": "",
+            "builtin": False,
+            "custom": True,
+            "overrides": {},
+            "files": files,
+            "spec": spec,
         }
     return {
         "proxy_pid": os.getpid(),
@@ -378,12 +759,13 @@ def status_payload():
             "rss_mb": child_rss_mb(),
         },
         "features": {"remove_bg": bool(bg_remove_available())},
+        "available_files": scanned,
         "profiles": profiles_out,
     }
 
 
 def models_payload():
-    """OpenAI-compatible /v1/models response served from PROFILES without spawning."""
+    """OpenAI-compatible /v1/models response served from built-in + custom profiles."""
     data = []
     for name in PROFILES:
         meta = PROFILE_META.get(name, {})
@@ -395,6 +777,18 @@ def models_payload():
             "label": PROFILE_LABELS.get(name, name),
             "license": meta.get("license", ""),
             "supports_edit": bool(meta.get("supports_edit", True)),
+            "custom": False,
+        })
+    for name, spec in load_custom_profiles().items():
+        data.append({
+            "id": name,
+            "object": "model",
+            "created": int(STARTED_AT),
+            "owned_by": "visus",
+            "label": spec["label"],
+            "license": spec.get("license", "Custom"),
+            "supports_edit": bool(spec.get("supports_edit", False)),
+            "custom": True,
         })
     return {"object": "list", "data": data}
 
@@ -956,7 +1350,9 @@ def _remove_ticket_locked(ticket):
 
 def missing_model_files(profile):
     """Return list of missing model file paths (relative to BASE_DIR) for a profile."""
-    cmd = PROFILES.get(profile) or []
+    if profile not in PROFILES and profile not in load_custom_profiles():
+        return []
+    cmd = effective_cmd_for(profile)
     missing = []
     for flag in ("--diffusion-model", "--llm", "--vae"):
         if flag not in cmd:
@@ -1117,7 +1513,7 @@ def _acquire_child(model=None, timeout=None, count_inflight=True):
         out = open(os.path.join(BASE_DIR, "logs", "sd-server.log"), "a")
         try:
             new_proc = subprocess.Popen(
-                PROFILES[target], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
+                effective_cmd_for(target), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
             )
         finally:
             out.close()
@@ -1449,6 +1845,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, json.dumps(status_payload()).encode())
             return
+        if path == "/api/models/files":
+            if not self._check_auth():
+                return
+            self._send_json(200, json.dumps({
+                "available_files": scan_available_models(),
+                "overrides": load_model_overrides(),
+                "custom_profiles": load_custom_profiles(),
+            }).encode())
+            return
         if path == "/api/presets":
             if not self._check_auth():
                 return
@@ -1508,6 +1913,56 @@ class Handler(BaseHTTPRequestHandler):
         if not self._check_origin():
             return
         if not self._check_auth():
+            return
+        if path == "/api/models/profiles":
+            body = self._read_body()
+            if body is None:
+                return
+            try:
+                payload = json.loads(body) if body else {}
+                pid, _ = save_custom_profile(payload)
+                reloaded = False
+                reload_pending = False
+                with lock:
+                    if current_profile == pid and child_alive():
+                        if in_flight == 0:
+                            stop_child()
+                            reloaded = True
+                        else:
+                            reload_pending = True
+                resp = status_payload()
+                resp["profile_id"] = pid
+                resp["reloaded"] = reloaded
+                resp["reload_pending"] = reload_pending
+                self._send_json(201, json.dumps(resp).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
+            return
+        if path == "/api/models/config":
+            body = self._read_body()
+            if body is None:
+                return
+            try:
+                payload = json.loads(body) if body else {}
+                profile = payload.get("profile")
+                role = payload.get("role")
+                filename = payload.get("filename", "")
+                save_model_override(profile, role, filename)
+                reloaded = False
+                reload_pending = False
+                with lock:
+                    if current_profile == profile and child_alive():
+                        if in_flight == 0:
+                            stop_child()
+                            reloaded = True
+                        else:
+                            reload_pending = True
+                resp = status_payload()
+                resp["reloaded"] = reloaded
+                resp["reload_pending"] = reload_pending
+                self._send_json(200, json.dumps(resp).encode())
+            except Exception as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path == "/api/presets":
             body = self._read_body()
@@ -1697,6 +2152,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/history":
             cleared = clear_history()
             self._send_json(200, json.dumps({"cleared": cleared}).encode())
+            return
+        if path.startswith("/api/models/profiles/"):
+            pid = path[len("/api/models/profiles/"):]
+            try:
+                deleted = delete_custom_profile(pid)
+                if not deleted:
+                    self._send_json(404, b'{"error":{"message":"custom profile not found"}}')
+                    return
+                with lock:
+                    if current_profile == pid and child_alive() and in_flight == 0:
+                        stop_child()
+                self._send_json(200, json.dumps(status_payload()).encode())
+            except ValueError as e:
+                self._send_json(400, json.dumps({"error": {"message": str(e)}}).encode())
             return
         if path.startswith("/api/presets/"):
             preset_id = path[len("/api/presets/"):]
